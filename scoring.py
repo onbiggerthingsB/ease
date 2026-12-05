@@ -12,8 +12,8 @@ loudness / shimmer / HNR a calmer-direction they do not reliably have. v2 instea
         face  → tension_au        "Brow/forehead composite" = (AU01 + AU04 + AU09) / 3
         voice → F0_mean_semitone  "Pitch"
     both with direction −1 (lower = calmer);
-  * shows the other features as DESCRIPTORS: values and deltas only, never tallied and
-    with no calmer/away direction;
+  * shows the other features as DESCRIPTORS: values and deltas only, never tallied, with no
+    calmer/away direction and no yes/no "beyond noise" judgement;
   * refuses to give a direction when the comparison itself is untrustworthy (QC), or when
     the face composite sits at its floor at rest (nothing to relax).
 
@@ -26,7 +26,10 @@ VERDICTS (per channel)
                      brow activity, so a change cannot be read as relaxation.
     within_noise   — |delta| <= band
     toward / away  — beyond the band; toward if sign(delta) == direction, else away
-Precedence: missing > not_evaluable > at_floor > within_noise/toward/away.
+Precedence: missing > not_evaluable > at_floor > within_noise/toward/away. One exception: a
+voice clip that was analysed but has under VOICE_MIN_VOICED_S of voiced speech (a muted
+microphone) is not_evaluable even though its pitch is null, so new runs (pitch saved as null)
+and older runs (pitch saved as 0.0) read the same; no voice clip at all on a side stays missing.
 
 QC (each check runs only on the timepoint(s) where its field is present and finite; the
 pairwise checks — sample rate, PRE/POST ratios, pitch jump — need it at both. So old-format
@@ -35,11 +38,18 @@ runs that predate a field are scored without that check and are never falsely fl
                   timepoint
     face  warns : PRE/POST n_frames ratio > FACE_FRAMES_RATIO; speech detected in the
                   silent clip (silent_speech_flag)
-    voice blocks: source_sample_rate_hz differs PRE vs POST; |delta F0| > VOICE_MAX_F0_JUMP
-                  semitones; either duration_s < MIN_VOICE_S; PRE/POST duration ratio >
-                  VOICE_DUR_RATIO
+    voice blocks: under VOICE_MIN_VOICED_S seconds of voiced speech at either timepoint
+                  ("no voiced speech found … — check the microphone"); source_sample_rate_hz
+                  differs PRE vs POST; |delta F0| > VOICE_MAX_F0_JUMP semitones (skipped when a
+                  side has too little voiced speech — that "jump" is only the missing pitch);
+                  either duration_s < MIN_VOICE_S; PRE/POST duration ratio > VOICE_DUR_RATIO
+    voice warns : under VOICE_WARN_VOICED_S seconds of voiced speech at either timepoint
+    Voiced time (_voiced_s) is read from what was saved, so older runs are checked too:
+    voiced_s; else eGeMAPS VoicedSegmentsPerSec × duration_s × MeanVoicedSegmentLengthSec from
+    the saved full vector; a saved pitch of exactly 0.0 (openSMILE's value with no voiced frame,
+    before voice_features' guard) or the no_voiced_speech flag counts as none.
 
-Bands are heuristic measurement-noise half-widths (no established MDC; same values as the
+Bands are heuristic rule-of-thumb half-widths (no established MDC; same values as the
 v1 report) pending the validation sub-study. MIN_VOICE_S and VOICE_DUR_RATIO mirror the
 constants of the same name in app.py, and FACE_MIN_FRAMES / FACE_MIN_DET_RATE /
 FACE_FRAMES_RATIO / VOICE_MAX_F0_JUMP mirror app.py's QC_* note thresholds (duplicated, not
@@ -49,9 +59,9 @@ Numbers in QC reasons are printed with enough precision that a value just past a
 never reads as equal to it (e.g. 19.96 s, not "20 s, need at least 20 s").
 
 timepoint_qc(entry, when) runs the blocking checks ONE timepoint can fail on its own (face frames
-analysed, face found in enough frames, description clip long enough) with the same thresholds and
-words, so the app can say so on that timepoint's card — while the participant is still there to
-re-record — instead of only when the report is generated.
+analysed, face found in enough frames, description clip long enough, voiced speech found) with the
+same thresholds and words, so the app can say so on that timepoint's card — while the participant is
+still there to re-record (e.g. a muted microphone) — instead of only when the report is generated.
 
 Usage:
     from scoring import score_v2
@@ -72,6 +82,10 @@ FACE_MIN_DET_RATE = 0.6    # face found in fewer than this fraction of sampled f
 FACE_FRAMES_RATIO = 2.0    # PRE/POST n_frames ratio above this = warning only
 MIN_VOICE_S = 20.0         # mirrors app.MIN_VOICE_S
 VOICE_DUR_RATIO = 2.0      # mirrors app.VOICE_DUR_RATIO
+VOICE_MIN_VOICED_S = 2.0   # heuristic: less voiced speech than this (s) at a timepoint = not evaluable
+VOICE_WARN_VOICED_S = 5.0  # heuristic: less than this = still scored, with a warning
+_VOICED_RATE_COL = "VoicedSegmentsPerSec"          # eGeMAPS names in the saved full vector, to
+_VOICED_LEN_COL = "MeanVoicedSegmentLengthSec"     # rebuild voiced time for runs before voiced_s
 VOICE_MAX_F0_JUMP = 3.0    # |delta pitch| above this (semitones) is not a plausible calming change
 
 _EPS = 1e-9                # float tolerance so a delta equal to the band counts as within it
@@ -240,13 +254,32 @@ def _face_qc(blocks, tps):
 
 
 def _voice_qc(blocks, pre, post):
-    """Blocking reasons for the voice channel (pre/post = pitch values, may be None)."""
-    out = []
+    """(blocking reasons, warnings) for the voice channel (pre/post = pitch values, may be None).
+
+    Voiced speech (_voiced_s) is checked first: under VOICE_MIN_VOICED_S at a timepoint blocks
+    (a muted microphone or silence — there is no pitch to compare), under VOICE_WARN_VOICED_S
+    warns. A side under VOICE_MIN_VOICED_S also skips the pitch-jump check, whose "jump" would
+    only be the missing pitch (older runs saved it as 0.0, ~30 semitones below any voice)."""
+    out, warns = [], []
+    voiced = [_voiced_s(blk) for blk in blocks]
+    for (when, _), v in zip(_WHEN, voiced):
+        if v is None:
+            continue
+        if v < VOICE_MIN_VOICED_S and round(v, 1) <= 0:      # none, or a click that prints as 0 s
+            out.append(f"no voiced speech found {when} — check the microphone")
+        elif v < VOICE_MIN_VOICED_S:
+            out.append(f"only {_secs(v, VOICE_MIN_VOICED_S)} of voiced speech found {when} "
+                       f"(need at least {VOICE_MIN_VOICED_S:g} s) — check the microphone")
+        elif v < VOICE_WARN_VOICED_S:
+            warns.append(f"only {_secs(v, VOICE_WARN_VOICED_S)} of voiced speech {when}, "
+                         f"so the pitch rests on very little speech")
+    unvoiced = any(v is not None and v < VOICE_MIN_VOICED_S for v in voiced)
     sr = _pair(blocks, "source_sample_rate_hz")
     if sr[0] is not None and sr[1] is not None and abs(sr[0] - sr[1]) > 0.5:
         out.append(f"different recording settings before and after "
                    f"({_khz(sr[0])} vs {_khz(sr[1])} kHz)")
-    if pre is not None and post is not None and abs(post - pre) > VOICE_MAX_F0_JUMP + _EPS:
+    if (not unvoiced and pre is not None and post is not None
+            and abs(post - pre) > VOICE_MAX_F0_JUMP + _EPS):
         out.append(f"pitch jumped {_past(abs(post - pre), VOICE_MAX_F0_JUMP, 2)} semitones, "
                    f"more than a plausible "
                    f"calming change (limit {VOICE_MAX_F0_JUMP:g} semitones), so likely a "
@@ -261,7 +294,29 @@ def _voice_qc(blocks, pre, post):
         if lo > 0 and hi / lo > VOICE_DUR_RATIO:
             out.append(f"description clips differ a lot in length before vs after "
                        f"({_secs(dur[0])} vs {_secs(dur[1])})")
-    return out
+    return out, warns
+
+
+def _voiced_s(blk):
+    """Seconds of voiced speech at one timepoint, from what was saved; None if it can't be told.
+
+    In order: 0.0 when the analyzer flagged no_voiced_speech or the saved pitch is exactly 0.0
+    (openSMILE's value when it finds no voiced frame — runs saved before voice_features' guard);
+    else voiced_s when recorded; else rebuilt as voice_features does it, VoicedSegmentsPerSec ×
+    duration_s × MeanVoicedSegmentLengthSec from the saved eGeMAPS vector. So the check also
+    applies to runs saved before voiced_s existed."""
+    if not isinstance(blk, dict):
+        return None
+    if blk.get("no_voiced_speech") is True or _get(blk, "F0_mean_semitone") == 0.0:
+        return 0.0
+    v = _get(blk, "voiced_s")
+    eg = blk.get("egemaps")
+    if v is None and isinstance(eg, dict):
+        rate, seg = _num(eg.get(_VOICED_RATE_COL)), _num(eg.get(_VOICED_LEN_COL))
+        dur = _get(blk, "duration_s")
+        if rate is not None and dur is not None and seg is not None:
+            v = rate * dur * seg
+    return v
 
 
 # ───────────────────────────── channel scoring ─────────────────────────────
@@ -277,8 +332,13 @@ def _score_channel(channel, b, p):
            "band": spec["band"], "direction": spec["direction"],
            "verdict": None, "reasons": []}
     qc = []
+    # A muted / silent description clip was analysed but has no pitch (saved as NaN → null): not
+    # "missing" but not evaluable, with _voice_qc's microphone reason — as for older runs, whose
+    # 0.0 pitch is a number and reaches _voice_qc anyway. No clip at all on a side stays missing.
+    muted = (channel == "voice" and None not in blocks
+             and any(v is not None and v < VOICE_MIN_VOICED_S for v in map(_voiced_s, blocks)))
 
-    if delta is None:
+    if delta is None and not muted:
         out["verdict"] = "missing"
         out["reasons"] = _missing_reasons(channel, tps, blocks, pre, post)
         return out, qc
@@ -286,7 +346,7 @@ def _score_channel(channel, b, p):
     if channel == "face":
         blocking, warns = _face_qc(blocks, tps)
     else:
-        blocking, warns = _voice_qc(blocks, pre, post), []
+        blocking, warns = _voice_qc(blocks, pre, post)
     qc += [{"channel": channel, "severity": "blocks", "message": _sentence(m)} for m in blocking]
     qc += [{"channel": channel, "severity": "warns", "message": _sentence(m)} for m in warns]
 
@@ -304,24 +364,25 @@ def _score_channel(channel, b, p):
 
 
 def _descriptors(b, p, channels):
+    """Descriptor values only: before, after, change (and the rule-of-thumb band, for scale).
+    No yes/no "beyond noise" judgement — a descriptor is described, never assessed — so the
+    channel verdicts in `channels` don't change anything here."""
     out = []
     for d in DESCRIPTORS:
         ch = d["channel"]
         pre, post = _pair((_block(b, ch), _block(p, ch)), d["key"])
         delta = (post - pre) if (pre is not None and post is not None) else None
-        beyond = None
-        # no band, a missing value, or an untrustworthy comparison → not assessable
-        if (d["band"] is not None and delta is not None
-                and channels[ch]["verdict"] not in ("not_evaluable", "missing")):
-            beyond = abs(delta) > d["band"] + _EPS
         out.append({"key": d["key"], "channel": ch, "label": d["label"], "unit": d["unit"],
                     "fmt": d["fmt"], "pre": pre, "post": post, "delta": delta,
-                    "band": d["band"], "beyond_noise": beyond})
+                    "band": d["band"]})
     return out
 
 
 def _headline(channel, c):
-    """One plain-English sentence for a scored channel."""
+    """One plain-English sentence for a scored channel. The band is named for what it is — a
+    rule-of-thumb band in the channel's own unit (±0.05 face, ±0.5 st voice), not an established
+    measurement-noise limit — and a change past it prints with enough digits (_past) that it never
+    reads as equal to it (−0.503 st is "0.503", not "0.50 … beyond ±0.5")."""
     name = "Face" if channel == "face" else "Voice"
     what = c["label"][0].lower() + c["label"][1:]
     unit = _HEADLINE_UNIT[channel]
@@ -335,16 +396,19 @@ def _headline(channel, c):
     if v == "at_floor":
         return f"{name}: {what} is at its floor at rest — not interpretable."
     delta = c["delta"]
-    shown = mag.format(abs(delta))
+    band = f"±{c['band']:g}{c['unit']} rule-of-thumb band"
+    if v == "within_noise":
+        shown = mag.format(abs(delta))
+    else:   # past the band: digits until it no longer prints as the band
+        shown = _past(abs(delta), c["band"], len(mag.format(0.0).partition(".")[2]))
     if delta == 0 or not shown.strip("0."):   # prints as zero at this precision → "unchanged"
         change = f"{what} unchanged"
     else:
         change = f"{what} {shown}{unit} {'higher' if delta > 0 else 'lower'}"
     if v == "within_noise":
-        return (f"{name}: {change} — within measurement noise "
-                f"(±{mag.format(c['band'])}{unit}), no clear change.")
+        return f"{name}: {change} — within the {band}, no clear change."
     side = "toward calmer" if v == "toward" else "away from calmer"
-    return f"{name}: {change} — beyond measurement noise ({side})."
+    return f"{name}: {change} — beyond the {band} ({side})."
 
 
 # ───────────────────────────── public API ─────────────────────────────
@@ -355,10 +419,13 @@ def timepoint_qc(entry, when: str = "before") -> list:
     timepoint (same functions, same thresholds), with `when` ("before" / "after") in them:
       face   fewer than FACE_MIN_FRAMES frames analysed; a face in under FACE_MIN_DET_RATE of the
              sampled frames
-      voice  a description clip shorter than MIN_VOICE_S
+      voice  under VOICE_MIN_VOICED_S of voiced speech ("no voiced speech found … — check the
+             microphone": a muted mic shows right after capture, while the participant can
+             re-record); a description clip shorter than MIN_VOICE_S
     A capture that fails one is not scored, whatever the other timepoint looks like. The pairwise
     checks (recording settings, pitch jump, length / frame-count ratios) need both timepoints and
-    stay with score_v2. [] for a missing / errored channel (that has its own status)."""
+    stay with score_v2, and so do warnings (e.g. under VOICE_WARN_VOICED_S of voiced speech): only
+    blocks are returned. [] for a missing / errored channel (that has its own status)."""
     i = 0 if when == "before" else 1
     tps = (entry, None) if i == 0 else (None, entry)
     out = []
@@ -366,7 +433,7 @@ def timepoint_qc(entry, when: str = "before") -> list:
         blocks = (_block(entry, ch), None) if i == 0 else (None, _block(entry, ch))
         if blocks[i] is None:
             continue
-        msgs = _face_qc(blocks, tps)[0] if ch == "face" else _voice_qc(blocks, None, None)
+        msgs = _face_qc(blocks, tps)[0] if ch == "face" else _voice_qc(blocks, None, None)[0]
         out += [{"channel": ch, "severity": "blocks", "message": _sentence(m)} for m in msgs]
     return out
 

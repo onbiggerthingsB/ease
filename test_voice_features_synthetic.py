@@ -12,6 +12,14 @@ its feature-set label, F0 median/p20/p80) come after them, as JSON-safe plain
 floats that agree exactly with the stress subset. A too-short clip checks that
 NaN survives a json.dumps → json.loads round trip (the bridge → app path).
 
+MUTED CLIP (no voiced speech): 30 s of digital silence — what a muted microphone records.
+openSMILE returns 0.0 for pitch / jitter / shimmer / HNR there, which used to be saved as
+real data. The guard must blank (NaN) every voiced-frame value + the arousal index, set
+no_voiced_speech, record voiced_s 0.0, and leave loudness and the raw eGeMAPS vector as they
+are; a voiced clip must be untouched (no_voiced_speech False, every value as before). Then
+scoring must block that capture with the microphone message — in memory (NaN) and as saved
+(null) — and never show a pitch jump.
+
 Run:  .venv-outcomes/bin/python test_voice_features_synthetic.py
 """
 
@@ -25,8 +33,10 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+import scoring
 from voice_features import (EGEMAPS_FEATURE_SET, F0_PERCENTILE_FEATURES, STRESS_FEATURES,
-                            _flatten_egemaps, analyze_audio, extract_egemaps)
+                            _flatten_egemaps, analyze_audio, extract_egemaps, stress_subset,
+                            vocal_arousal_index)
 
 F0_HZ = 120.0
 FS = 16000
@@ -36,7 +46,23 @@ DUR = 4.0
 # this order, ahead of the new keys (the CLI CSV column order depends on it).
 PRE_EXISTING_KEYS = list(STRESS_FEATURES) + [
     "vocal_arousal_index", "file", "duration_s", "sample_rate_hz", "egemaps_sr_hz"]
-NEW_KEYS = list(F0_PERCENTILE_FEATURES) + ["egemaps_feature_set", "egemaps"]
+NEW_KEYS = list(F0_PERCENTILE_FEATURES) + ["egemaps_feature_set", "egemaps", "voiced_s", "no_voiced_speech"]
+# Values eGeMAPS computes over voiced frames only (+ the arousal index built from them): with no
+# voiced frame openSMILE reports 0.0 for each, which is not a measurement → blanked (NaN).
+VOICED_ONLY = ["F0_mean_semitone", "F0_variability", "jitter", "shimmer_dB", "HNR_dB", "alpha_ratio",
+               "hammarberg_index", "vocal_arousal_index", *F0_PERCENTILE_FEATURES]
+
+
+def _sanitized(res):
+    """The voice dict as the run JSON stores it: bridge json → app json.loads → app._sanitize
+    (NaN → None). Re-implemented here because app (gradio) does not import in .venv-outcomes."""
+    def clean(o):
+        if isinstance(o, float):
+            return o if math.isfinite(o) else None
+        if isinstance(o, dict):
+            return {k: clean(v) for k, v in o.items()}
+        return o
+    return clean(json.loads(json.dumps(res)))
 
 
 def _same(a, b) -> bool:
@@ -79,6 +105,12 @@ def main() -> int:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")   # openSMILE's "Segment too short" UserWarning
             res_short = analyze_audio(str(short))
+
+        # a muted microphone: 30 s of digital silence
+        silent = Path(td) / "muted.wav"
+        sf.write(silent, np.zeros(FS * 30, dtype=np.float32), FS)
+        full_mute = extract_egemaps(str(silent))
+        res_mute = analyze_audio(str(silent))
 
     print("── voice eGeMAPS synthetic test ──")
     print(f"  synth F0        : {F0_HZ:.0f} Hz  ({DUR:.0f}s @ {FS} Hz, with jitter+shimmer+noise)")
@@ -139,6 +171,69 @@ def main() -> int:
          and list(csv_row)[:len(res) - 1] == [k for k in res if k != "egemaps"]
          and list(csv_row)[len(res) - 1:] == [f"egemaps.{k}" for k in eg]),
     ]
+
+    # ── voiced-speech guard: a voiced clip is untouched ──
+    sub = stress_subset(full)
+    vps, mvl = eg.get("VoicedSegmentsPerSec"), eg.get("MeanVoicedSegmentLengthSec")
+    checks += [
+        ("voiced clip: no_voiced_speech is False", res.get("no_voiced_speech") is False),
+        ("voiced clip: voiced_s = VoicedSegmentsPerSec × duration_s × MeanVoicedSegmentLengthSec, > 0",
+         isinstance(res.get("voiced_s"), float) and res["voiced_s"] > 0
+         and res["voiced_s"] == vps * res["duration_s"] * mvl),
+        ("voiced clip: every stress value + the arousal index exactly as without the guard",
+         all(_same(res[k], sub[k]) for k in STRESS_FEATURES)
+         and _same(res["vocal_arousal_index"], vocal_arousal_index(sub))),
+    ]
+
+    # ── muted clip (30 s digital silence) ──
+    eg_mute = res_mute.get("egemaps") or {}
+    print(f"\n  muted clip      : voiced_s={res_mute.get('voiced_s')}  "
+          f"no_voiced_speech={res_mute.get('no_voiced_speech')}  "
+          f"F0={res_mute['F0_mean_semitone']}  loudness={res_mute['loudness_mean']:.4f}")
+    checks += [
+        ("muted clip: openSMILE itself reports 0.0 pitch / jitter / shimmer / HNR (the bug's source)",
+         all(float(full_mute[STRESS_FEATURES[k]]) == 0.0
+             for k in ("F0_mean_semitone", "jitter", "shimmer_dB", "HNR_dB"))),
+        ("muted clip: no_voiced_speech True, voiced_s 0.0",
+         res_mute.get("no_voiced_speech") is True and res_mute.get("voiced_s") == 0.0),
+        ("muted clip: pitch / jitter / shimmer / HNR / other voiced-frame values + arousal index → NaN",
+         all(isinstance(res_mute[k], float) and math.isnan(res_mute[k]) for k in VOICED_ONLY)),
+        ("muted clip: loudness + voiced-segment rate kept as measured",
+         all(_same(res_mute[k], float(full_mute[STRESS_FEATURES[k]]))
+             for k in ("loudness_mean", "loudness_variability", "voiced_segments_per_sec"))
+         and math.isfinite(res_mute["loudness_mean"])),
+        ("muted clip: raw eGeMAPS vector untouched (its 0.0 pitch stays)",
+         len(eg_mute) == 88 and all(_same(eg_mute[k], float(full_mute[k])) for k in eg_mute)
+         and eg_mute["F0semitoneFrom27.5Hz_sma3nz_amean"] == 0.0),
+        ("muted clip: same keys in the same order as a voiced clip", list(res_mute) == list(res)),
+        ("muted clip: saved as null in the run JSON (NaN → None via the app's sanitize)",
+         all(_sanitized(res_mute)[k] is None for k in VOICED_ONLY)
+         and _sanitized(res_mute)["no_voiced_speech"] is True),
+        ("too-short clip (all NaN) is flagged too", res_short.get("no_voiced_speech") is True),
+    ]
+
+    # ── the muted clip through scoring (in memory, and as the run JSON stores it) ──
+    def entry(v):
+        return {"face": None, "voice_stress": v, "voice_status": "no voiced speech", "face_status": "no clip"}
+
+    mic = "no voiced speech found before — check the microphone"
+    for form, mute in (("in memory (NaN)", res_mute), ("saved (null)", _sanitized(res_mute))):
+        voiced = dict(res, duration_s=30.0)          # a normal voiced 'after' clip
+        r = scoring.score_v2(entry(mute), entry(voiced))
+        vr = r["channels"]["voice"]["reasons"]
+        checks += [
+            (f"scoring, muted before {form}: voice not evaluable with the microphone reason",
+             r["channels"]["voice"]["verdict"] == "not_evaluable" and mic in vr
+             and any(q["severity"] == "blocks" and q["message"].startswith("No voiced speech found before")
+                     for q in r["qc"])),
+            (f"  … {form}: no pitch-jump reason", not any("jumped" in s for s in vr)),
+            (f"  … {form}: blocked right after capture too (timepoint_qc)",
+             [q["message"] for q in scoring.timepoint_qc(entry(mute), "before")]
+             == ["No voiced speech found before — check the microphone"]),
+        ]
+    r = scoring.score_v2(entry(_sanitized(res_mute)), entry(_sanitized(res_mute)))
+    checks.append(("scoring, both clips muted: not evaluable — never 'pitch unchanged'",
+                   r["channels"]["voice"]["verdict"] == "not_evaluable" and "unchanged" not in r["headline"][1]))
     ok = True
     print()
     for name, passed in checks:

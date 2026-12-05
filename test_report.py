@@ -136,10 +136,13 @@ def main() -> int:
     checks.append(("v1 table: the four two-sided descriptors are not read as calmer in v2",
                    all(v1_rows[r].rstrip(" |").endswith("two-sided descriptor — not read as calmer or not")
                        for r in two_sided)))
-    vd = _rows(details, "| Feature | Before | After | Change | Noise band | Beyond noise? |")
+    vd = _rows(details, "| Feature | Before | After | Change |")
     checks.append(("details: two-sided voice descriptors (pitch variability, loudness, shimmer, HNR, jitter)",
-                   list(vd) == ["Pitch variability", "Loudness", "Voice shimmer", "Voice clarity (HNR)", "Voice jitter"]
-                   and vd["Voice jitter"].rstrip(" |").endswith("no noise band")))
+                   list(vd) == ["Pitch variability", "Loudness", "Voice shimmer", "Voice clarity (HNR)", "Voice jitter"]))
+    checks.append(("details: descriptors are values only — before / after / change, no yes/no noise column",
+                   "Beyond noise" not in md and "Noise band |" not in md
+                   and all(r.count("|") == 5 for r in vd.values())
+                   and "| 0.300 | 0.150 | -0.150 |" in vd["Pitch variability"]))
     checks.append(("details: descriptors never get a calmer/away word",
                    not any(("toward" in r or "away" in r or "calmer" in r) for r in vd.values())))
     au = _rows(details, "| Action unit | Before | After | Change | |")
@@ -190,9 +193,9 @@ def main() -> int:
                    rows_q["Pitch"].rstrip(" |").endswith("not evaluable")))
     checks.append(("blocked channel: full reasons in the details' quality checks",
                    "**Voice — not evaluable:** pitch jumped 4.00 semitones" in md_q))
-    checks.append(("blocked channel: its descriptors are 'not assessed'",
-                   all(r.rstrip(" |").endswith(("not assessed", "no noise band"))
-                       for r in _rows(md_q, "| Feature |").values())))
+    checks.append(("blocked channel: its descriptor values are still shown, with no noise judgement",
+                   all(r.count("|") == 5 and "—" not in r for r in _rows(md_q, "| Feature |").values())
+                   and "not assessed" not in md_q))
     checks.append(("v1 comparison still shows its 6-of-6 tally for the same pair, plainly",
                    "v1's old tally: 6 of 6 rows labelled \"toward\"" in md_q))
     q_rows = _rows(md_q[md_q.index(f"#### {app.V1_TITLE}"):], "| v1 row |")
@@ -206,6 +209,29 @@ def main() -> int:
                    _rows(md_f, "| Marker |")["Brow/forehead composite"].rstrip(" |").endswith("at floor (heuristic)")
                    and "**Face — at floor (heuristic):** brow/forehead composite is below 0.02" in md_f))
 
+    # ── a muted microphone before (no voiced speech; the run JSON holds null pitch) ──
+    muted = _state(f0_b=30.0, f0_p=29.0, dur=60.0)
+    muted["baseline"]["voice_stress"].update(
+        F0_mean_semitone=None, F0_variability=None, jitter=None, shimmer_dB=None, HNR_dB=None,
+        vocal_arousal_index=None, voiced_s=0.0, no_voiced_speech=True,
+        egemaps={"VoicedSegmentsPerSec": 0.0, "MeanVoicedSegmentLengthSec": 0.0})
+    muted["baseline"]["voice_status"] = "no voiced speech"
+    md_m, _ = app.report(muted)
+    banner_m = md_m[:md_m.index("**Face:**")]
+    checks.append(("muted before: banner says voice not scored — no voiced speech, check the microphone",
+                   "**Voice — not scored:** No voiced speech found before — check the microphone." in banner_m))
+    checks.append(("  … the voice headline names the microphone, never a pitch jump or 'unchanged'",
+                   "**Voice:** not evaluable — no voiced speech found before — check the microphone." in md_m
+                   and "jumped" not in md_m and "pitch unchanged" not in md_m))
+    checks.append(("  … table: Pitch '—' before, not evaluable; status shown in the quality checks",
+                   _rows(md_m, "| Marker |")["Pitch"].startswith("| Pitch | — | 29.00 st | — | not evaluable")
+                   and "voice no voiced speech" in md_m))
+    old_mute = _state(f0_b=30.0, f0_p=29.0, dur=60.0)
+    old_mute["baseline"]["voice_stress"].update(F0_mean_semitone=0.0, jitter=0.0, shimmer_dB=0.0, HNR_dB=0.0)
+    md_o, _ = app.report(old_mute)
+    checks.append(("muted before, saved by an older version (pitch 0.0): same block, no '30 semitones' jump",
+                   "No voiced speech found before — check the microphone" in md_o and "jumped" not in md_o))
+
     # ── empty state ──
     checks.append(("no capture yet → the new placeholder", app.report({})[0] == app.UI.REPORT_PLACEHOLDER_MD))
 
@@ -214,6 +240,32 @@ def main() -> int:
     checks.append(("marker_meta (v1 labels, kept for reference): no validated claim",
                    "validated" not in plain and "brow/forehead composite" in plain
                    and MM.join_column("tension_au") == "face_tension_au"))
+    # marker_meta agrees with scoring.py (the source of truth): only the two headline markers have
+    # a calmer direction, with scoring's labels; every other marker is two-sided (direction None)
+    heads = {c["key"]: c for c in scoring.CHANNELS.values()}
+    checks.append(("marker_meta: the face marker is labelled 'Brow/forehead composite' (scoring's label)",
+                   MM.meta("tension_au")["label"] == "Brow/forehead composite"))
+    checks.append(("marker_meta: directional markers == scoring's headline markers, same direction + label",
+                   {m["key"] for m in MM.MARKERS if m["direction"] is not None} == set(heads)
+                   and all(MM.meta(k)["direction"] == c["direction"] and MM.meta(k)["label"] == c["label"]
+                           for k, c in heads.items())))
+    two_sided = [m for m in MM.MARKERS if m["key"] not in heads]
+    checks.append(("marker_meta: every other voice marker is two-sided, no calmer/steadier claim",
+                   len(two_sided) >= 6 and all(m["direction"] is None for m in two_sided)
+                   and all("two-sided" in m["plain"] for m in two_sided)
+                   and not any(w in m["plain"].lower() for m in two_sided
+                               for w in ("lower means", "higher means", "lower is read", "higher is read",
+                                         "steadier", "clearer", "feeling calmer", "calmer-sounding"))))
+    checks.append(("marker_meta: descriptor labels match scoring's",
+                   all(MM.meta(d["key"])["label"] == d["label"] for d in scoring.DESCRIPTORS
+                       if d["key"] in {m["key"] for m in MM.MARKERS})))
+    checks.append(("marker_meta: calmer_direction_word only for directional markers",
+                   MM.calmer_direction_word("F0_mean_semitone") == "lower"
+                   and MM.calmer_direction_word("loudness_mean") is None))
+    checks.append(("marker_meta: HEADLINE_KEYS == scoring's two headline markers",
+                   MM.HEADLINE_KEYS == [scoring.CHANNELS[ch]["key"] for ch in ("face", "voice")]))
+    checks.append(("marker_meta: moved_toward_calm removed (no caller; it had no noise band)",
+                   not hasattr(MM, "moved_toward_calm")))
 
     print("── before → after report (scoring v2) ──")
     for name, passed in checks:

@@ -37,9 +37,17 @@ analysis, so analyze_audio also returns all 88 functionals as `egemaps`
 are computed from the SAME openSMILE row as the stress subset and never feed it,
 so every pre-existing value is unchanged.
 
+NO VOICED SPEECH (a muted microphone, silence): analyze_audio also returns `voiced_s`
+(seconds of voiced speech) and `no_voiced_speech`. When openSMILE finds no voiced speech
+at all it reports 0.0 for pitch, jitter, shimmer and HNR — not a measurement — so those
+voiced-frame values and the arousal index are set to NaN (null in the saved JSON) and
+the flag is set; loudness and the raw `egemaps` vector are left as measured. A clip with
+any voiced speech keeps every value exactly as before.
+
 CLI:
     python voice_features.py pre.wav post.wav
-        → prints the PRE/POST comparison table, writes voice_features.csv
+        → prints the PRE/POST values and their neutral change (no calmer/stress verdict:
+          scoring.py decides what is read as calmer), writes voice_features.csv
           (the 88 functionals as trailing egemaps.<feature name> columns)
 
 CSV rows are keyed by file + timepoint so they can join with your wav2vec2 /
@@ -72,21 +80,6 @@ STRESS_FEATURES = {
     "voiced_segments_per_sec": "VoicedSegmentsPerSec",
 }
 
-# Directionality hint for interpretation (does the value tend to go UP under stress?).
-# Used only for annotating the printout, not for any gating.
-STRESS_UP = {
-    "F0_mean_semitone": True,
-    "F0_variability": True,
-    "jitter": True,
-    "shimmer_dB": True,
-    "HNR_dB": False,   # HNR typically DROPS with strain/breathiness
-    "loudness_mean": True,
-    "loudness_variability": True,
-    "alpha_ratio": True,   # context-dependent; flagged as up-ish
-    "hammarberg_index": False,
-    "voiced_segments_per_sec": True,
-}
-
 # F0 distribution percentiles (semitones re 27.5 Hz), surfaced by name next to the mean —
 # the median is robust to the occasional octave error that drags the mean. Convenience
 # copies of entries in the full vector; NOT part of the stress subset or the arousal index.
@@ -99,6 +92,18 @@ F0_PERCENTILE_FEATURES = {
 # The openSMILE configuration _build_smile() runs, recorded next to the persisted full
 # vector so a later reader knows exactly which 88 functionals the names refer to.
 EGEMAPS_FEATURE_SET = "eGeMAPSv02 Functionals"
+
+# Voiced-speech guard. With no voiced frame at all (a muted microphone, silence) openSMILE
+# reports exactly 0.0 for every value it computes over voiced frames only — pitch, jitter,
+# shimmer, HNR, the voiced-frame spectral balance — which is not a measurement (0.0 st is ~30
+# semitones below any voice). Such a clip gets these blanked to NaN (null in the saved JSON)
+# plus the arousal index built from them; loudness, the voiced-segment rate and the raw
+# `egemaps` vector stay as measured. Any clip with voiced speech is untouched.
+VOICED_RATE_COL = "VoicedSegmentsPerSec"
+VOICED_LEN_COL = "MeanVoicedSegmentLengthSec"
+VOICED_ONLY_KEYS = ("F0_mean_semitone", "F0_variability", "jitter", "shimmer_dB", "HNR_dB",
+                    "alpha_ratio", "hammarberg_index", "vocal_arousal_index",
+                    *F0_PERCENTILE_FEATURES)
 
 
 # eGeMAPS features are sample-rate dependent (the SAME voice scores very differently at
@@ -162,9 +167,10 @@ _AROUSAL_NORMS = {
 def vocal_arousal_index(stress: dict) -> float:
     """One composite 'vocal arousal' z-index from F0 + jitter + shimmer + loudness.
 
-    Higher = more vocally aroused (toward stress); lower = calmer. HNR and the
-    spectral-balance features are deliberately EXCLUDED — their direction is
-    ambiguous. The within-subject pre→post change is the meaningful quantity.
+    Higher = more vocal arousal by construction. HNR and the spectral-balance features
+    are deliberately EXCLUDED — their direction is ambiguous. The within-subject
+    pre→post change is the meaningful quantity; the app's v2 scoring does not count
+    this index or read it as calmer (only pitch is directional there).
     """
     zs = []
     for feat, (mu, sd, orient) in _AROUSAL_NORMS.items():
@@ -172,6 +178,28 @@ def vocal_arousal_index(stress: dict) -> float:
         if v is not None and np.isfinite(v) and sd > 0:
             zs.append(orient * (v - mu) / sd)
     return float(np.mean(zs)) if zs else float("nan")
+
+
+def voiced_seconds(full: pd.Series, duration_s) -> float:
+    """Seconds of voiced speech in the clip: VoicedSegmentsPerSec × duration_s ×
+    MeanVoicedSegmentLengthSec (segments per second × seconds = voiced segments, × their mean
+    length). NaN if any part is missing or non-finite. scoring._voiced_s rebuilds it the same
+    way from a saved run, so runs saved before this key existed are checked too."""
+    try:
+        v = float(full[VOICED_RATE_COL]) * float(duration_s) * float(full[VOICED_LEN_COL])
+    except (KeyError, TypeError, ValueError):
+        return float("nan")
+    return v if np.isfinite(v) else float("nan")
+
+
+def has_voiced_speech(full: pd.Series, voiced_s: float) -> bool:
+    """False when openSMILE found no voiced speech at all: no voiced segment (rate or mean length
+    0 or non-finite — the latter is also a clip too short to analyse), or voiced_s 0. An unknown
+    clip duration alone (voiced_s NaN) never blanks a clip that has voiced segments."""
+    rate, seg = full.get(VOICED_RATE_COL), full.get(VOICED_LEN_COL)
+    if rate is None or seg is None or not (np.isfinite(rate) and np.isfinite(seg)):
+        return False
+    return bool(rate > 0 and seg > 0 and not (np.isfinite(voiced_s) and voiced_s <= 0))
 
 
 def analyze_audio(path: str, smile: opensmile.Smile | None = None) -> dict:
@@ -200,6 +228,14 @@ def analyze_audio(path: str, smile: opensmile.Smile | None = None) -> dict:
         res[label] = float(full[col]) if col in full.index else float("nan")
     res["egemaps_feature_set"] = EGEMAPS_FEATURE_SET
     res["egemaps"] = egemaps_dict(full)
+    # ADDITIVE (after every key above): seconds of voiced speech, and the no-voiced-speech guard
+    # (see VOICED_ONLY_KEYS). Only a clip with NO voiced speech has values blanked; a voiced clip,
+    # however short, keeps every value exactly as before.
+    res["voiced_s"] = voiced_seconds(full, res["duration_s"])
+    res["no_voiced_speech"] = not has_voiced_speech(full, res["voiced_s"])
+    if res["no_voiced_speech"]:
+        for key in VOICED_ONLY_KEYS:
+            res[key] = float("nan")
     return res
 
 
@@ -213,7 +249,8 @@ def _flatten_egemaps(row: dict) -> dict:
 
 
 def compare(pre: dict, post: dict) -> pd.DataFrame:
-    """Build a PRE/POST comparison table with delta and % change per feature."""
+    """Build a PRE/POST comparison table with delta and % change per feature — neutral numbers
+    only, no calmer/stress direction (scoring.py is the one place that reads a direction)."""
     rows = []
     for label in STRESS_FEATURES:
         a, b = pre.get(label, float("nan")), post.get(label, float("nan"))
@@ -225,12 +262,22 @@ def compare(pre: dict, post: dict) -> pd.DataFrame:
             "post": b,
             "delta": delta,
             "pct_change": pct,
-            "stress_direction": "↑=stress" if STRESS_UP[label] else "↓=stress",
         })
     return pd.DataFrame(rows)
 
 
 # ───────────────────────────── CLI ─────────────────────────────
+
+
+def _print_timepoint(name: str, res: dict) -> None:
+    print(f"\n── {name} ({res['file']}, {res['duration_s']}s) ──")
+    for label in STRESS_FEATURES:
+        print(f"  {label:24s} {res[label]:.4f}")
+    print(f"  {'VOCAL AROUSAL INDEX':24s} {res['vocal_arousal_index']:+.4f}")
+    print(f"  {'voiced speech (s)':24s} {res['voiced_s']:.2f}")
+    if res["no_voiced_speech"]:
+        print("  NO VOICED SPEECH FOUND — check the microphone. Pitch and voice-quality values are")
+        print("  left blank (nan): there is no voice in this clip to measure.")
 
 
 def main():
@@ -248,10 +295,7 @@ def main():
     pre = analyze_audio(args.pre, smile)
     pre["timepoint"] = "pre"
     pre["participant"] = args.participant
-    print(f"\n── PRE ({pre['file']}, {pre['duration_s']}s) ──")
-    for label in STRESS_FEATURES:
-        print(f"  {label:24s} {pre[label]:.4f}")
-    print(f"  {'VOCAL AROUSAL INDEX':24s} {pre['vocal_arousal_index']:+.4f}  (lower = calmer)")
+    _print_timepoint("PRE", pre)
 
     rows = [pre]
     if args.post:
@@ -259,24 +303,21 @@ def main():
         post["timepoint"] = "post"
         post["participant"] = args.participant
         rows.append(post)
-        print(f"\n── POST ({post['file']}, {post['duration_s']}s) ──")
-        for label in STRESS_FEATURES:
-            print(f"  {label:24s} {post[label]:.4f}")
-        print(f"  {'VOCAL AROUSAL INDEX':24s} {post['vocal_arousal_index']:+.4f}")
+        _print_timepoint("POST", post)
 
         d_idx = post["vocal_arousal_index"] - pre["vocal_arousal_index"]
-        verdict = "↓ calmer ✅" if d_idx < -0.05 else ("↑ more aroused ⚠" if d_idx > 0.05 else "≈ no change")
         print(f"\n── COMPOSITE vocal arousal index: {pre['vocal_arousal_index']:+.3f} → "
-              f"{post['vocal_arousal_index']:+.3f}   Δ={d_idx:+.3f}  {verdict} ──")
+              f"{post['vocal_arousal_index']:+.3f}   Δ={d_idx:+.3f} ──")
 
         table = compare(pre, post)
-        print("\n── PRE → POST per-feature breakdown (within-participant change) ──")
-        print(f"  {'feature':24s} {'pre':>10s} {'post':>10s} {'Δ':>10s} {'%Δ':>9s}  dir")
+        print("\n── PRE → POST per-feature change (within-participant; values only) ──")
+        print(f"  {'feature':24s} {'pre':>10s} {'post':>10s} {'Δ':>10s} {'%Δ':>9s}")
         for _, r in table.iterrows():
             print(f"  {r['feature']:24s} {r['pre']:10.4f} {r['post']:10.4f} "
-                  f"{r['delta']:+10.4f} {r['pct_change']:+8.1f}%  {r['stress_direction']}")
+                  f"{r['delta']:+10.4f} {r['pct_change']:+8.1f}%")
         print("\n  NOTE: interpret per-subject change, not absolute values. Requires the same")
-        print("  elicitation prompt + microphone at both timepoints. N=1 is exploratory.")
+        print("  elicitation prompt + microphone at both timepoints. N=1 is exploratory. This")
+        print("  printout reads no direction as calmer; the app's report (scoring.py) does that.")
 
     df = pd.DataFrame([_flatten_egemaps(r) for r in rows])
     # De-identify the persisted CSV: don't write the raw filename (it can carry study IDs /
