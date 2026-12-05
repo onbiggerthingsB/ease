@@ -10,6 +10,7 @@
 - The CSV download now has each channel's verdict from the report and the quality numbers behind the checks. Empty values are blank cells, never "nan".
 - Wording: the bands a change is compared with are called rule-of-thumb bands; they are not established measurement-noise limits.
 - When MediaPipe cannot read a few frames, the page says so instead of "could not run".
+- A second pitch tracker (SwiftF0) now also measures pitch on the description clip. It is a second opinion on pitch, not a new verdict: its numbers are in the report details and the CSV, and if it disagrees with the main pitch by more than 1 semitone the report says to read the pitch with care.
 
 ## Also new since the copy installed on Oct 27
 

@@ -32,6 +32,13 @@ it declares them. A package without the brow clip (an older release) is checked 
 alone, exactly as before, and its fingerprint is the one older managers wrote; the manager
 refuses such an update once the installed version came with the brow clip.
 
+The second pitch tracker's values (voice.swiftf0_*, SwiftF0 on ONNX Runtime, added 2026-12,
+exploratory) get an absolute floor of SWIFTF0_ABS_TOL on top of the band in the two cross-machine
+comparisons (compare_reference, compare_brow_reference): ONNX Runtime picks its CPU kernels by
+processor, so another processor can move them in the last digits and, rarely, flip one 16 ms frame's
+voicing. The update comparison (same laptop) keeps them strict, and every other key's band is
+unchanged. golden_check.py has the same constant (ABS_SWIFTF0).
+
 User-facing text (GateError messages) is plain language; technical detail goes to the log.
 """
 
@@ -74,6 +81,9 @@ FLOAT_EPS = 1e-12
 BROW_DRIFT_ABS_TOL, BROW_DRIFT_REL_TOL = 2e-3, 0.05
 # The brow clip's values in a combined dict (update comparison, fingerprint): "fixture_brow:face.AU04"
 BROW_PREFIX = "fixture_brow:"
+# The second pitch tracker's values: an absolute floor across machines only (golden_check.ABS_SWIFTF0).
+SWIFTF0_KEY_PREFIX = "voice.swiftf0_"
+SWIFTF0_ABS_TOL = 0.05
 
 MEASURE_TIMEOUT_S = 1800.0  # first run on a laptop loads torch + OpenFace cold; normally < 2 min
 REPORT_KINDS = ("first-install", "update")
@@ -162,17 +172,26 @@ def _declared(key: str, declared: set[str]) -> bool:
     return key in declared or (key.startswith(BROW_PREFIX) and key[len(BROW_PREFIX):] in declared)
 
 
+def _is_swiftf0(key: str) -> bool:
+    """A second-pitch-tracker value, on either clip ("voice.swiftf0_…" or "fixture_brow:voice.swiftf0_…")."""
+    return (key[len(BROW_PREFIX):] if key.startswith(BROW_PREFIX) else key).startswith(SWIFTF0_KEY_PREFIX)
+
+
 def compare(old: dict, new: dict, declared: set[str], *,
-            abs_tol: float = SAME_ABS_TOL, rel_tol: float = SAME_REL_TOL) -> GateResult:
+            abs_tol: float = SAME_ABS_TOL, rel_tol: float = SAME_REL_TOL,
+            swiftf0_abs_tol: float | None = None) -> GateResult:
     """Old (reference / current version) vs new values. ok iff no undeclared value moved and no
     existing value went missing; keys only in `new` are listed as new and allowed. NaN == NaN.
     The tolerance is relative to the old value, as in golden_check. A declared key also covers
-    the same value on the brow clip (BROW_PREFIX + key)."""
+    the same value on the brow clip (BROW_PREFIX + key). `swiftf0_abs_tol` (cross-machine
+    comparisons only) raises the absolute tolerance of the SwiftF0 values to at least that."""
     changed, missing, declared_changed = [], [], []
     for k in sorted(old):
+        a_tol = (max(abs_tol, swiftf0_abs_tol) if swiftf0_abs_tol is not None and _is_swiftf0(k)
+                 else abs_tol)
         if k not in new:
             missing.append(k)
-        elif not _same(float(old[k]), float(new[k]), abs_tol, rel_tol):
+        elif not _same(float(old[k]), float(new[k]), a_tol, rel_tol):
             (declared_changed if _declared(k, declared) else changed).append(k)
     added = sorted(k for k in new if k not in old)
     return GateResult(ok=not changed and not missing, changed=changed, missing=missing,
@@ -187,7 +206,8 @@ def compare_reference(values: dict, reference: dict) -> GateResult:
     """First install: this machine's values vs the release's reference_fixture.json, within
     golden_check's cross-machine tolerance. `reference` may be the whole reference document
     ({"provenance", "values", "jitter"}) or just its values."""
-    return compare(_reference_values(reference), values, set(), abs_tol=CROSS_ABS_TOL, rel_tol=CROSS_REL_TOL)
+    return compare(_reference_values(reference), values, set(), abs_tol=CROSS_ABS_TOL, rel_tol=CROSS_REL_TOL,
+                   swiftf0_abs_tol=SWIFTF0_ABS_TOL)
 
 
 def compare_brow_reference(values: dict, reference: dict) -> GateResult:
@@ -196,7 +216,7 @@ def compare_brow_reference(values: dict, reference: dict) -> GateResult:
     stops an install on it (Windows decoding moves these small values by up to ~5 %); the laptop's
     own values become its baseline in the install report. `reference` as for compare_reference."""
     return compare(_reference_values(reference), values, set(),
-                   abs_tol=BROW_DRIFT_ABS_TOL, rel_tol=BROW_DRIFT_REL_TOL)
+                   abs_tol=BROW_DRIFT_ABS_TOL, rel_tol=BROW_DRIFT_REL_TOL, swiftf0_abs_tol=SWIFTF0_ABS_TOL)
 
 
 def combine(values: dict, brow: dict | None) -> dict:

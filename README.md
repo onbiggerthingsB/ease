@@ -184,6 +184,10 @@ Extracts the eGeMAPSv02 Functionals set, foregrounds the stress subset, and comp
 - Requires **actual speech** recorded with the **same prompt + microphone** at both
   timepoints. eGeMAPS is sample-rate dependent, so every clip is analyzed at a fixed
   16 kHz (openSMILE resamples).
+- A second pitch tracker, SwiftF0 (`swiftf0_pitch.py`, run in its own subprocess after
+  openSMILE), adds `swiftf0_*` columns (median / mean / p20-p80 range in semitones re 27.5 Hz,
+  voiced time, and the gap to openSMILE's median pitch). Exploratory and never scored; if it
+  cannot run, `swiftf0_error` says why and every openSMILE value is unchanged.
 
 ### `selfreport_scores.py` — validated self-report from REDCap (the PRIMARY endpoint)
 
@@ -266,6 +270,7 @@ macOS camera + microphone prompts; grant both in System Settings → Privacy & S
 |---|---|
 | **OpenFace 3.0 (`openface-test` 0.1.26) is noncommercial-research-only** — CMU *Academic or Non-Profit Organization Noncommercial Research Use Only* license: personal, non-transferable, "noncommercial internal research purposes", no third-party access ([LICENSE](https://github.com/CMU-MultiComp-Lab/OpenFace-3.0/blob/main/LICENSE)); the weights (`nutPace/openface_weights`) carry **no license**. Not permissive | Fine for this academic study; **any commercial use needs a license decision by the PI / MGH Innovation** |
 | **openSMILE 2.6.0 is under the audEERING Research License** — non-commercial; clause B allows commercial research whose primary purpose is publication; the commercial-use restriction extends to "features extracted with the software" ([LICENSE](https://github.com/audeering/opensmile-python/blob/main/LICENSE), also shipped in the wheel). PyPI's *MIT* classifier is misleading | Same: fine for this academic study; commercial use needs a PI / MGH Innovation license decision |
+| **SwiftF0 0.3.0 (`swift-f0`, second pitch tracker, exploratory) is MIT**; it runs on **onnxruntime 1.32.0 (MIT)**, which pulls in protobuf (BSD-3-Clause). Permissive. It is a second opinion on pitch only (report details + CSV, a "read with care" note when it is more than 1 semitone from openSMILE's median pitch), never scored | No license action needed. onnxruntime 1.32.0 ships Windows x86_64 and macOS 14+ arm64 wheels only (no Intel-Mac wheel); if it cannot load, the voice values are unaffected and `swiftf0_error` says why |
 | **Face channel is smile-vs-tension AUs only** (no emotion model) | Appropriate for relaxation, but report it as a limitation; AU9 detection is weak |
 | **AU values are uncalibrated 0–1 occurrence scores**, and `tension_au` floors at rest (AU04/AU09 ≈ 0.000 in the pilots, so it mostly tracks AU01) | Report it as an exploratory brow/forehead composite, not a validated corrugator/relaxation marker |
 | **Bias** — AU models skew to majority-group faces | Report per-subgroup accuracy if face is a primary EASE outcome |
@@ -280,6 +285,6 @@ macOS camera + microphone prompts; grant both in System Settings → Privacy & S
     snapshot_download('nutPace/openface_weights', revision='3844412b54706ed0a930b99589508ed3c101f39e', local_dir='weights')"
   ```
 - `.venv-outcomes`: `numpy==1.26.4` (pinned `<2`), `scipy==1.17.1`, `pandas`,
-  `opensmile==2.6.0`, `soundfile`.
+  `opensmile==2.6.0`, `soundfile`, `swift-f0==0.3.0` (+ `onnxruntime==1.32.0`, `protobuf`).
 
 Lockfiles (`requirements-*.lock`) pin all venvs for reproducibility.

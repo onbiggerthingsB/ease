@@ -815,6 +815,9 @@ def _convergence_signals(b, p):
 
 
 # ─────────────────────────── outcome-module bridge ───────────────────────────
+# The whole voice bridge (openSMILE, then SwiftF0 in its own subprocess with its own, much shorter
+# timeout: voice_features.SWIFTF0_TIMEOUT_S) is killed after this many seconds.
+OUTCOMES_BRIDGE_TIMEOUT_S = 300
 
 
 def run_outcomes(audio_wav) -> dict:
@@ -829,7 +832,7 @@ def run_outcomes(audio_wav) -> dict:
     out_json = TMP_DIR / f"outcomes_{int(time.time()*1000)}_{uuid.uuid4().hex[:8]}.json"
     cmd = [str(OUTCOMES_PY), str(OUTCOMES_BRIDGE), "--audio", str(audio_wav), "--out", str(out_json)]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, timeout=300)
+        subprocess.run(cmd, check=True, capture_output=True, timeout=OUTCOMES_BRIDGE_TIMEOUT_S)
         out["voice"] = json.loads(out_json.read_text(encoding="utf-8")).get("voice")
     except subprocess.TimeoutExpired:
         out["error"] = "voice-acoustics analysis timed out"
@@ -928,12 +931,12 @@ WEIGHTS_MANIFEST = HERE / "weights.sha256"
 PROVENANCE_PACKAGES = {
     "main": ("gradio",),
     "face": ("openface-test", "torch", "opencv-python", "mediapipe"),
-    "outcomes": ("opensmile",),
+    "outcomes": ("opensmile", "swift-f0", "onnxruntime"),   # swift-f0 + onnxruntime: 2nd pitch tracker
 }
 # Measurement code fingerprinted by content: the migration bundle ships without .git, so on the
 # study machine git_commit is "unknown" and these hashes are what identify the code version.
 PROVENANCE_CODE_FILES = ("app.py", "face_bridge.py", "outcomes_bridge.py", "voice_features.py",
-                         "face_geometry.py")
+                         "face_geometry.py", "swiftf0_pitch.py")
 _PKG_PROBE = (
     "import importlib.metadata as m, json, platform, sys\n"
     "out = {'python': platform.python_version()}\n"
@@ -1289,8 +1292,15 @@ EXPORT_QC_VALUE_COLS = {   # column → (block, key)
     "no_voiced_speech": ("voice", "no_voiced_speech"),
 }
 EXPORT_QC_VALUE_NUMERIC = [c for c in EXPORT_QC_VALUE_COLS if c != "no_voiced_speech"]
+# Added 2026-12 — the second pitch tracker (SwiftF0, exploratory, never scored; voice_features),
+# appended after every earlier column. A change (post - pre) for its median / mean / range / voiced
+# time; none for the tracker gap (a per-timepoint check, not a measure) or the error text. Blank when
+# a run predates it or SwiftF0 could not run (swiftf0_error then says why).
+EXPORT_SWIFTF0_NUMERIC = ["swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st",
+                          "swiftf0_voiced_s"]
+EXPORT_SWIFTF0_COLS = EXPORT_SWIFTF0_NUMERIC + ["swiftf0_opensmile_median_gap_st", "swiftf0_error"]
 EXPORT_COLS = (EXPORT_META_COLS + EXPORT_FACE_COLS + EXPORT_VOICE_COLS + EXPORT_ADDED_COLS + EXPORT_V2_COLS
-               + list(EXPORT_QC_VALUE_COLS))
+               + list(EXPORT_QC_VALUE_COLS) + EXPORT_SWIFTF0_COLS)
 # CSV exports: <EASE_DATA_DIR>/exports under the launcher, else the project-local _exports/.
 # Gradio serves a file a handler returns (the Download CSV button) only from its upload folder,
 # the working directory, the system temp folder (here STAGE_TMP) or launch(allowed_paths=…). Under
@@ -1336,6 +1346,8 @@ def _export_row(entry: dict, timepoint: str) -> dict:
         vs = scoring._voiced_s(voice)
         row["voiced_s"] = vs
         row["no_voiced_speech"] = None if vs is None else vs == 0
+    for c in EXPORT_SWIFTF0_COLS:   # 2026-12; pitch values already blank without voiced speech
+        row[c] = voice.get(c)
     return row
 
 
@@ -1371,7 +1383,8 @@ def export_csv(state):
             for c in EXPORT_FACE_COLS + EXPORT_VOICE_COLS:
                 bv, pv = _num(pre_row.get(c)), _num(post_row.get(c))
                 drow[c] = round(pv - bv, 4) if (bv is not None and pv is not None) else ""
-            for c in EXPORT_FACE_COLS_ADDED + EXPORT_VOICE_COLS_ADDED + EXPORT_MP_NUMERIC + EXPORT_QC_VALUE_NUMERIC:
+            for c in (EXPORT_FACE_COLS_ADDED + EXPORT_VOICE_COLS_ADDED + EXPORT_MP_NUMERIC + EXPORT_QC_VALUE_NUMERIC
+                      + EXPORT_SWIFTF0_NUMERIC):
                 bv, pv = _num(pre_row.get(c)), _num(post_row.get(c))
                 drow[c] = round(pv - bv, 4) if (bv is not None and pv is not None) else ""
             if pre_row["pipeline_epoch"] == post_row["pipeline_epoch"]:
@@ -1852,10 +1865,11 @@ def _main_table_md(s2) -> str:
 
 
 def _details_md(b, p, s2, open_=False) -> str:
-    """The closed details section: two-sided voice descriptors, AU01/AU04/AU09 reference rows,
-    MediaPipe brow geometry, QC numbers, provenance, and the previous (v1) scoring."""
-    body = (_voice_descriptors_md(s2) + _face_reference_md(s2) + _mp_md(b, p) + _qc_numbers_md(b, p, s2)
-            + _provenance_md(b, p, s2) + _v1_md(b, p, s2))
+    """The closed details section: two-sided voice descriptors, the second pitch tracker (SwiftF0),
+    AU01/AU04/AU09 reference rows, MediaPipe brow geometry, QC numbers, provenance, and the previous
+    (v1) scoring."""
+    body = (_voice_descriptors_md(s2) + _swiftf0_md(b, p) + _face_reference_md(s2) + _mp_md(b, p)
+            + _qc_numbers_md(b, p, s2) + _provenance_md(b, p, s2) + _v1_md(b, p, s2))
     return (f"<details{' open' if open_ else ''}><summary>{_DETAILS_SUMMARY}</summary>\n\n"
             f"{body}\n</details>\n")
 
@@ -1871,6 +1885,40 @@ def _voice_descriptors_md(s2) -> str:
         out += (f"| {d['label']} | {_fmt_value(d['pre'], d['fmt'], d['unit'])} | "
                 f"{_fmt_value(d['post'], d['fmt'], d['unit'])} | {_fmt_change(d['delta'], d['fmt'], d['unit'])} |\n")
     return out + "\nTwo-sided: a change in either direction is only described, never read as calmer or not.\n\n"
+
+
+SWIFTF0_KEYS = ("swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st",
+                "swiftf0_voiced_s", "swiftf0_opensmile_median_gap_st", "swiftf0_error")
+
+
+def _swiftf0_md(b, p) -> str:
+    """The second pitch tracker (SwiftF0, added 2026-12; exploratory, never scored): its median pitch
+    before / after / change and its gap to openSMILE's median pitch at each timepoint. Read through
+    scoring.blank_unvoiced, as the descriptors are, so a clip with no voiced speech shows no pitch."""
+    def voice(e):
+        v = e.get("voice_stress")
+        return scoring.blank_unvoiced(v) if isinstance(v, dict) and "error" not in v else {}
+    vb, vp = voice(b), voice(p)
+    head = ("#### Second pitch tracker (SwiftF0, exploratory)\n\n"
+            "A second opinion on pitch: SwiftF0, a separate pitch tracker, run on the same recording as "
+            "openSMILE. It is exploratory and not part of any verdict; the scored pitch above is openSMILE's. "
+            f"A tracker gap of more than {scoring.SWIFTF0_GAP_WARN_ST:g} semitone at a timepoint can mean an "
+            "octave error in one of the two trackers, so that pitch is marked read with care.\n\n")
+    if not any(k in v for v in (vb, vp) for k in SWIFTF0_KEYS):
+        return head + "Not recorded for these captures (they predate the second pitch tracker).\n\n"
+    out = head
+    for when, v in (("before", vb), ("after", vp)):
+        if v.get("swiftf0_error"):
+            out += (f"SwiftF0 could not run {when} ({_scrub_home(str(v['swiftf0_error']))}); "
+                    f"the openSMILE values are unaffected.\n\n")
+    a, c = _num(vb.get("swiftf0_median_semitone")), _num(vp.get("swiftf0_median_semitone"))
+    ga, gc = _num(vb.get("swiftf0_opensmile_median_gap_st")), _num(vp.get("swiftf0_opensmile_median_gap_st"))
+    chg = "—" if a is None or c is None else f"{c - a:+.2f} st"
+    out += ("| Measure | Before | After | Change |\n|---|---|---|---|\n"
+            f"| SwiftF0 median pitch | {_fmt_value(a, '{:.2f}', ' st')} | {_fmt_value(c, '{:.2f}', ' st')} | {chg} |\n"
+            f"| Tracker gap (SwiftF0 minus openSMILE median) | {_fmt_change(ga, '{:+.2f}', ' st')} | "
+            f"{_fmt_change(gc, '{:+.2f}', ' st')} | |\n\n")
+    return out
 
 
 def _plain_fmt(fmt):
@@ -1994,12 +2042,17 @@ def _provenance_md(b, p, s2) -> str:
         f = e.get("face") or {}
         return f"{f.get('mp_model')} · mediapipe {f.get('mp_version')}" if f.get("mp_model") else "not recorded"
 
+    def swift(e):
+        v = pkg("outcomes", "swift-f0")(e)
+        return v if v == "not recorded" else f"{v} · onnxruntime {pkg('outcomes', 'onnxruntime')(e)}"
+
     out = ("#### Provenance\n\n| | Before | After |\n|---|---|---|\n"
            + row("Pipeline epoch", lambda e: str(prov(e).get("pipeline_epoch") or "not recorded"))
            + row("Code version", code)
            + row("OpenFace (face AUs)", pkg("face", "openface-test"))
            + row("MediaPipe (brow geometry)", mp)
            + row("openSMILE (voice)", pkg("outcomes", "opensmile"))
+           + row("SwiftF0 (second pitch tracker)", swift)
            + row("Computer", lambda e: (f"{prov(e).get('os')} {prov(e).get('arch')}" if prov(e) else "not recorded")))
     return out + f"\nScoring: {s2['scoring_version']} (one vote per channel; computed now, from the saved numbers).\n\n"
 

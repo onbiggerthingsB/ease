@@ -45,7 +45,11 @@ runs that predate a field are scored without that check and are never falsely fl
                   differs PRE vs POST; |delta F0| > VOICE_MAX_F0_JUMP semitones (skipped when a
                   side has too little voiced speech — that "jump" is only the missing pitch);
                   either duration_s < MIN_VOICE_S; PRE/POST duration ratio > VOICE_DUR_RATIO
-    voice warns : under VOICE_WARN_VOICED_S seconds of voiced speech at either timepoint
+    voice warns : under VOICE_WARN_VOICED_S seconds of voiced speech at either timepoint; the
+                  second pitch tracker (SwiftF0, exploratory, added 2026-12) more than
+                  SWIFTF0_GAP_WARN_ST semitones from openSMILE's median pitch at a timepoint
+                  (swiftf0_opensmile_median_gap_st), a possible octave error: "read with care" only,
+                  never a block, a verdict, a vote or a headline change
     Voiced time (_voiced_s) is read from what was saved, so older runs are checked too:
     voiced_s; else eGeMAPS VoicedSegmentsPerSec × duration_s × MeanVoicedSegmentLengthSec from
     the saved full vector; a saved pitch of exactly 0.0 (openSMILE's value with no voiced frame,
@@ -89,6 +93,8 @@ MIN_VOICE_S = 20.0         # mirrors app.MIN_VOICE_S
 VOICE_DUR_RATIO = 2.0      # mirrors app.VOICE_DUR_RATIO
 VOICE_MIN_VOICED_S = 2.0   # heuristic: less voiced speech than this (s) at a timepoint = not evaluable
 VOICE_WARN_VOICED_S = 5.0  # heuristic: less than this = still scored, with a warning
+SWIFTF0_GAP_WARN_ST = 1.0  # heuristic: SwiftF0 median more than this many semitones from openSMILE's
+#                            (the second pitch tracker, exploratory) = warning only, never a block
 _VOICED_RATE_COL = "VoicedSegmentsPerSec"          # eGeMAPS names in the saved full vector, to
 _VOICED_LEN_COL = "MeanVoicedSegmentLengthSec"     # rebuild voiced time for runs before voiced_s
 VOICE_MAX_F0_JUMP = 3.0    # |delta pitch| above this (semitones) is not a plausible calming change
@@ -298,7 +304,8 @@ def _voice_qc(blocks, pre, post):
     Voiced speech (_voiced_s) is checked first: under VOICE_MIN_VOICED_S at a timepoint blocks
     (a muted microphone or silence — there is no pitch to compare), under VOICE_WARN_VOICED_S
     warns. A side under VOICE_MIN_VOICED_S also skips the pitch-jump check, whose "jump" would
-    only be the missing pitch (older runs saved it as 0.0, ~30 semitones below any voice)."""
+    only be the missing pitch (older runs saved it as 0.0, ~30 semitones below any voice). A
+    tracker gap (SwiftF0 vs openSMILE median) over SWIFTF0_GAP_WARN_ST at a timepoint warns."""
     out, warns = [], []
     voiced = [_voiced_s(blk) for blk in blocks]
     for (when, _), v in zip(_WHEN, voiced):
@@ -312,6 +319,18 @@ def _voice_qc(blocks, pre, post):
         elif v < VOICE_WARN_VOICED_S:
             warns.append(f"only {_secs(v, VOICE_WARN_VOICED_S)} of voiced speech {when}, "
                          f"so the pitch rests on very little speech")
+    # The second pitch tracker (SwiftF0) against openSMILE's median pitch: a warning only, so it can
+    # never block, change a verdict, a vote or the headline. Skipped where the gap was not recorded
+    # (older runs, SwiftF0 could not run, no voiced speech: then it is null / NaN, read through
+    # blank_unvoiced as everywhere else).
+    gaps = _pair(tuple(blank_unvoiced(blk) for blk in blocks), "swiftf0_opensmile_median_gap_st")
+    for (when, _), gap in zip(_WHEN, gaps):
+        if gap is not None and abs(gap) > SWIFTF0_GAP_WARN_ST + _EPS:
+            warns.append(f"the two pitch trackers disagree {when}: SwiftF0's median pitch is "
+                         f"{_past(abs(gap), SWIFTF0_GAP_WARN_ST, 2)} semitones "
+                         f"{'above' if gap > 0 else 'below'} openSMILE's (more than "
+                         f"{SWIFTF0_GAP_WARN_ST:g}), which can mean an octave error in one of them, so "
+                         f"read the pitch with care (SwiftF0 is exploratory and not part of any verdict)")
     unvoiced = any(v is not None and v < VOICE_MIN_VOICED_S for v in voiced)
     sr = _pair(blocks, "source_sample_rate_hz")
     if sr[0] is not None and sr[1] is not None and abs(sr[0] - sr[1]) > 0.5:
@@ -366,7 +385,10 @@ def _voiced_s(blk):
 # merged table never show a 0.0 pitch / jitter / shimmer / HNR, or a change from it.
 VOICED_ONLY_KEYS = ("F0_mean_semitone", "F0_variability", "jitter", "shimmer_dB", "HNR_dB",
                     "alpha_ratio", "hammarberg_index", "vocal_arousal_index",
-                    "F0_median_semitone", "F0_p20_semitone", "F0_p80_semitone")
+                    "F0_median_semitone", "F0_p20_semitone", "F0_p80_semitone",
+                    # the second pitch tracker's pitch values (SwiftF0, 2026-12); its voiced time stays
+                    "swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st",
+                    "swiftf0_opensmile_median_gap_st")
 
 
 def blank_unvoiced(voice):

@@ -53,6 +53,14 @@ Installer mode (used by ease_manager.gate; measures only, compares nothing):
   writes {"values": {flat key: float}, "provenance": {...}} to OUT, exit 0; the clip is analyzed
   in place and never deleted. Console output in this mode is ASCII-only (Windows pipes are cp1252).
 
+Second pitch tracker (voice.swiftf0_*, SwiftF0 on ONNX Runtime, added 2026-12, exploratory): ONNX
+Runtime picks its CPU kernels by processor, so on another machine these values can move in the last
+digits and, rarely, one 16 ms frame's voicing can flip (0.016 s of voiced time, a median by a
+fraction of that). Across machines (a different platform/ffmpeg here, and ease_manager.gate's
+first-install comparisons) they therefore get an absolute floor of ABS_SWIFTF0 on top of the band;
+on the same machine they are held to float precision like every other value. No other key's
+tolerance changes (_tolerance).
+
 Verdict per value: unchanged ✓ · CHANGED ✗ (breaks comparability) · MISSING ✗ (marker
 removed) · NEW + (computed alongside — allowed). Exit 0 = no existing value moved in any
 reference. (--record without --clip rewrites ALL THREE synthetic references.)
@@ -94,6 +102,10 @@ ABS_CROSS_VARIED, REL_CROSS_VARIED = 2e-3, 0.05  # varied fixture only (see modu
 # is 1.0000000000000026e-4 in binary floats, so a value one last digit off at 4 decimals would
 # otherwise fail the 1e-4 band it sits exactly on. Relative, and far below every tolerance above.
 FLOAT_EPS = 1e-12
+# The second pitch tracker's values (see the module docstring): an absolute floor across machines only.
+# The same constant is ease_manager.gate.SWIFTF0_ABS_TOL (test_manager_gate checks they agree).
+SWIFTF0_KEY_PREFIX = "voice.swiftf0_"
+ABS_SWIFTF0 = 0.05
 # the varied fixture's motion: angle (radians) = ROT_AMP_RAD * sin(2·pi·t / ROT_PERIOD_S)
 ROT_AMP_RAD, ROT_PERIOD_S = 0.52, 5.3
 # The mixed fixture: 12 s at 30 fps = 360 frames, so the face bridge samples every 18th frame,
@@ -237,6 +249,17 @@ def _same(a: float, b: float, tol: float) -> bool:
     return abs(a - b) <= tol + FLOAT_EPS * max(1.0, abs(a), abs(b))
 
 
+def _tolerance(key: str, rv: float, jit: float, same_env: bool, cross) -> float:
+    """The allowed difference for one reference value: float noise (or 3x the recorded jitter) on the
+    same machine, else the cross-machine band; SwiftF0's values (SWIFTF0_KEY_PREFIX) get at least
+    ABS_SWIFTF0 across machines. Every other key's tolerance is exactly as before."""
+    tol = (max(ABS_FLOOR, 3 * jit, REL_SAME * abs(rv)) if same_env
+           else max(cross[0], cross[1] * abs(rv)))
+    if not same_env and key.startswith(SWIFTF0_KEY_PREFIX):
+        tol = max(tol, ABS_SWIFTF0)
+    return tol
+
+
 def record(clip: Path, ref_path: Path) -> int:
     a, b = _measure(clip), _measure(clip)
     jitter = {k: (0.0 if _same(a[k], b.get(k, a[k]), 0.0) else abs(a[k] - b.get(k, a[k]))) for k in a}
@@ -271,9 +294,7 @@ def check(clip: Path, ref_path: Path, label: str, cross=(ABS_CROSS, REL_CROSS)) 
             print(f"  ✗ MISSING  {k}  (existing marker removed)")
             bad += 1
             continue
-        jit = ref.get("jitter", {}).get(k, 0.0)
-        tol = (max(ABS_FLOOR, 3 * jit, REL_SAME * abs(rv)) if same_env
-               else max(cross[0], cross[1] * abs(rv)))
+        tol = _tolerance(k, rv, ref.get("jitter", {}).get(k, 0.0), same_env, cross)
         if _same(now[k], rv, tol):
             print(f"  ✓ {k}")
         else:

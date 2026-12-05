@@ -67,6 +67,7 @@ run "test_selfreport_scores.py (.venv-outcomes)"              $PY_OUT test_selfr
 run "test_voice_features_synthetic.py (.venv-outcomes)"       $PY_OUT test_voice_features_synthetic.py
 run "test_outcomes_bridge.py — voice-acoustics bridge (.venv-outcomes)"        $PY_OUT test_outcomes_bridge.py
 run "test_voice_sr.py — 16 kHz pin, voiced time, muted 48 kHz clip (.venv-outcomes)" $PY_OUT test_voice_sr.py
+run "test_swiftf0.py — second pitch tracker: tone, silence, failure isolation, CSV (.venv-outcomes)" $PY_OUT test_swiftf0.py
 run "test_scoring.py — v2 scoring (one vote per channel) + app drift guard (.venv)" $PY test_scoring.py
 run "test_report_chart.py — honest change chart: rows, figure, pixels (.venv)" $PY test_report_chart.py
 run "test_report.py (.venv)"                                  $PY test_report.py
@@ -87,6 +88,7 @@ run "test_make_figures.py — readable pre→post figures (.venv)" $PY test_make
 run "test_upload_ui.py — upload-mode UI (.venv)"              $PY test_upload_ui.py
 run "test_ui_shell.py — page shell + status line + handler wiring (.venv)" $PY test_ui_shell.py
 run "test_mp_integration.py — MediaPipe in its own subprocess, failure isolation (.venv)" $PY test_mp_integration.py
+run "test_swiftf0_app.py — second pitch tracker: QC warning, details, CSV, provenance (.venv)" $PY test_swiftf0_app.py
 # install-by-email / update-by-email: the stdlib-only manager (any Python 3.11) and the release
 # builder. Laptops are simulated (faked Windows, scripted uv) and releases are signed with throwaway
 # test keys in temp clones — nothing real is installed and ~/.ease is never read. The slow
