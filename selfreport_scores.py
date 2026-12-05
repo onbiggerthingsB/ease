@@ -36,8 +36,18 @@ CLI (mirrors the other modules):
     python selfreport_scores.py --redcap-api          # pull via REDCap API instead
         (reads REDCAP_URL and REDCAP_TOKEN from the environment)
 
+Linkage (the join to the face / voice results depends on it):
+    • record_id is read as TEXT ("001" stays "001"); the join matches it to the app's ID with
+      participant_ids.join_key (only letters, digits, . _ - kept, case ignored).
+    • an event name missing from CONFIG['timepoint_map'] is warned about loudly (raw value +
+      participants): those rows are neither pre nor post, so they get no pre→post change.
+    • several events mapping to one timepoint for a participant (e.g. post_arm_1 AND
+      followup_arm_1 → "post") are settled by a rule, always with a warning: the canonical event
+      name ("post", "post_arm_1") over an alias, then the most complete row, then the first.
+
 Outputs:
-    • <--csv> (long: one row per participant×timepoint, scores + *_flag columns) —
+    • <--csv> (long: one row per participant×timepoint — duplicates settled by the rule above —
+      scores + *_flag columns + redcap_event, the raw event name) —
       JOINS the other tables on participant + timepoint.
     • <stem>_deltas.csv (wide: one row per participant, pre/post/delta/%change per scale).
     • a printed PRE→POST summary.
@@ -46,11 +56,14 @@ Outputs:
 import argparse
 import io
 import os
+import re
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from participant_ids import join_key
 
 HERE = Path(__file__).parent
 
@@ -182,7 +195,7 @@ SUBSCALES = [s for cfg in CONFIG["scales"].values() for s in cfg["subscales"]]
 
 
 def load_csv(path: str) -> pd.DataFrame:
-    return pd.read_csv(path, dtype=str)
+    return pd.read_csv(path, dtype=str)  # every column as text: a record_id "001" stays "001"
 
 
 def load_redcap_api() -> pd.DataFrame:
@@ -225,35 +238,101 @@ def score_dataframe(df: pd.DataFrame) -> pd.DataFrame:
         raise SystemExit(f"ERROR: timepoint column '{tp_col}' not found. Edit CONFIG['timepoint_col'].")
 
     rows = []
+    unmapped = {}  # raw event value → participants whose rows keep it as their timepoint
     for _, r in df.iterrows():
         raw_tp = str(r.get(tp_col, "")).strip()
-        timepoint = tp_map.get(raw_tp, raw_tp)  # leave unmapped values as-is
+        timepoint = tp_map.get(raw_tp, raw_tp)  # leave unmapped values as-is (warned below)
+        pid = str(r.get(rid_col, "")).strip()
+        if raw_tp not in tp_map and raw_tp not in ("pre", "post"):
+            unmapped.setdefault(raw_tp, set()).add(pid)
         scored = score_record(r.to_dict())
         rows.append({
-            "participant": str(r.get(rid_col, "")).strip(),
+            "participant": pid,
             "timepoint": timepoint,
             **scored,
+            "redcap_event": raw_tp,  # the raw event, so a duplicate timepoint is settled by rule
         })
+    if unmapped:
+        _warn_unmapped(unmapped)
     out = pd.DataFrame(rows)
     lead = ["participant", "timepoint"]
     return out[lead + [c for c in out.columns if c not in lead]]
 
 
-def compute_deltas(long: pd.DataFrame) -> pd.DataFrame:
-    """Per-participant PRE→POST delta and % change for each (sub)scale."""
+def _warn_unmapped(unmapped: dict) -> None:
+    """Loud warning: an event name CONFIG['timepoint_map'] does not know stays a raw timepoint, so
+    compute_deltas cannot use it and those participants silently get no pre→post change."""
+    print("⚠ UNMAPPED REDCap event name(s) — these rows are NOT read as pre or post, so the "
+          "participants below get NO pre→post change:", file=sys.stderr)
+    for raw in sorted(unmapped):
+        print(f"    {raw!r}  ←  participant(s) {', '.join(sorted(unmapped[raw]))}", file=sys.stderr)
+    print(f"  Add each to CONFIG['timepoint_map'] in selfreport_scores.py "
+          f"(e.g. {sorted(unmapped)[0]!r}: 'pre'), then score again.", file=sys.stderr)
+
+
+def _is_canonical_event(raw, timepoint: str) -> bool:
+    """True when the raw REDCap event IS the timepoint ('post', 'post_arm_1'), not an alias that
+    CONFIG['timepoint_map'] maps onto it ('followup', 'followup_arm_1')."""
+    return re.fullmatch(rf"{re.escape(timepoint)}(_arm_\d+)?", str(raw or "").strip(), re.IGNORECASE) is not None
+
+
+def _pick_row(rows: pd.DataFrame, timepoint: str, warn: bool = True) -> pd.Series:
+    """The ONE row used for a participant × timepoint that several REDCap rows map to (the
+    configured map sends both post_arm_1 and followup_arm_1 to "post"). Rule: an event whose raw
+    name is the canonical one ("post", "post_arm_1") over an alias ("followup…"); among equals the
+    most complete row (fewest missing scored values); if still tied, the first. Always warns."""
+    if len(rows) == 1:
+        return rows.iloc[0]
+    n = len(rows)
+    events = rows["redcap_event"].tolist() if "redcap_event" in rows.columns else [None] * n
+    scored = [c for c in SUBSCALES if c in rows.columns]
+    missing = rows[scored].isna().sum(axis=1).tolist() if scored else [0] * n
+    canon = [_is_canonical_event(e, timepoint) for e in events]
+    best = min(range(n), key=lambda i: (not canon[i], missing[i], i))
+    tier = [i for i in range(n) if canon[i] == canon[best]]
+    if len(tier) < n:
+        why = "its event name is the canonical one"
+    elif any(missing[i] != missing[best] for i in tier):
+        why = "it is the most complete row"
+    else:
+        why = "it is the first of equally canonical, equally complete rows"
+    if warn:
+        names = ", ".join(repr(e) if e else "(no event name)" for e in events)
+        kept = repr(events[best]) if events[best] else f"row {best + 1} of {n}"
+        print(f"⚠ {rows['participant'].iloc[0]}: {n} REDCap rows map to {timepoint!r} ({names}) — using "
+              f"{kept}, because {why} (rule: canonical event name '{timepoint}' / '{timepoint}_arm_N' over "
+              f"an alias, then the most complete row, then the first). The other row(s) are NOT used; "
+              f"resolve the duplicate in REDCap if that is wrong.", file=sys.stderr)
+    return rows.iloc[best]
+
+
+def resolve_duplicates(long: pd.DataFrame, warn: bool = True) -> pd.DataFrame:
+    """One row per participant × timepoint (participants matched on participant_ids.join_key),
+    duplicates settled by _pick_row's rule, so the long CSV the join reads holds the SAME row the
+    deltas use. Row order otherwise unchanged."""
+    if long.empty:
+        return long
+    keys = long["participant"].map(lambda s: join_key(str(s)))
+    keep = [_pick_row(g, tp, warn).name if len(g) > 1 else g.index[0]
+            for (_, tp), g in long.groupby([keys, long["timepoint"]], sort=False)]
+    return long[long.index.isin(keep)]
+
+
+def compute_deltas(long: pd.DataFrame, warn: bool = True) -> pd.DataFrame:
+    """Per-participant PRE→POST delta and % change for each (sub)scale. Pre and post rows are
+    paired on participant_ids.join_key ("EASE 001" == "EASE001"), the same key the join uses."""
     rows = []
-    for pid, g in long.groupby("participant"):
+    for _, g in long.groupby(long["participant"].map(lambda s: join_key(str(s)))):
+        pid = g["participant"].iloc[0]
         pre = g[g["timepoint"] == "pre"]
         post = g[g["timepoint"] == "post"]
         if pre.empty or post.empty:
             continue
-        # Duplicate (participant, timepoint) rows mean an ambiguous record (e.g. scored
-        # twice). Flag it loudly and use the first of each rather than silently picking one.
+        # Several rows for one (participant, timepoint) — scored twice, or post_arm_1 AND
+        # followup_arm_1, which the configured map both sends to "post" — are an ambiguous record.
+        # Flag it and settle it by _pick_row's rule (with a warning), never silently by row order.
         dup = len(pre) > 1 or len(post) > 1
-        if dup:
-            print(f"⚠ {pid}: duplicate rows ({len(pre)} pre, {len(post)} post) — using the "
-                  f"first of each; resolve the duplicate in REDCap.", file=sys.stderr)
-        pre, post = pre.iloc[0], post.iloc[0]
+        pre, post = _pick_row(pre, "pre", warn), _pick_row(post, "post", warn)
         row = {"participant": pid, "dup_flag": bool(dup)}
         for s in SUBSCALES:
             a, b = pre.get(s, np.nan), post.get(s, np.nan)
@@ -296,29 +375,35 @@ def main():
         ap.error("provide a REDCap CSV export path, or use --redcap-api")
 
     long = score_dataframe(df)
-    long.to_csv(args.csv, index=False, encoding="utf-8")
-    print(f"\nScored {len(long)} participant×timepoint rows from {len(df)} REDCap records.")
+    # One row per participant×timepoint: a duplicate (e.g. post_arm_1 + followup_arm_1) is settled
+    # by the rule here, with a warning, so the join reads the SAME row the deltas below use.
+    scores = resolve_duplicates(long)
+    scores.to_csv(args.csv, index=False, encoding="utf-8")
+    print(f"\nScored {len(scores)} participant×timepoint rows from {len(df)} REDCap records."
+          + (f" ({len(long) - len(scores)} duplicate row(s) not used — see the warning above.)"
+             if len(scores) < len(long) else ""))
 
     # Per participant×timepoint scores
     print("\n── Scores (long, joins the other tables on participant+timepoint) ──")
     show = ["participant", "timepoint"] + SUBSCALES
-    print(long[show].to_string(index=False))
+    print(scores[show].to_string(index=False))
 
     # Flag any subscales the scorer marked unreliable (>20% missing items → NaN, OR an
     # out-of-range item value that was dropped and the subscale flagged).
     flagged = []
     for s in SUBSCALES:
         fcol = f"{s}_flag"
-        if fcol in long.columns:
-            n = int(long[fcol].sum())
+        if fcol in scores.columns:
+            n = int(scores[fcol].sum())
             if n:
                 flagged.append(f"{s}: {n} row(s)")
     if flagged:
         print("\n  ⚠ flagged (>20% missing items OR out-of-range values dropped) — "
               + "; ".join(flagged))
 
-    # Per-participant PRE→POST deltas
-    deltas = compute_deltas(long)
+    # Per-participant PRE→POST deltas (from every row, so dup_flag marks a settled duplicate;
+    # the duplicate warning was already printed above)
+    deltas = compute_deltas(long, warn=False)
     if not deltas.empty:
         deltas_path = str(Path(args.csv).with_name(Path(args.csv).stem + "_deltas.csv"))
         deltas.to_csv(deltas_path, index=False, encoding="utf-8")

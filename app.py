@@ -1166,12 +1166,30 @@ def _sanitize(o):
     return o
 
 
+def _scrub_error_text(o, key=""):
+    """Error text to persist (any key ending in 'error': a voice {"error": …}, mp_error, …) with
+    the home folder rewritten to '~' (_scrub_home), so a saved reason never carries a username
+    or an absolute home path. Numbers and every other string are left exactly as they are."""
+    if isinstance(o, dict):
+        return {k: _scrub_error_text(v, str(k)) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_scrub_error_text(v, key) for v in o]
+    if isinstance(o, str) and key.lower().endswith("error"):
+        return _scrub_home(o)
+    return o
+
+
+from participant_ids import normalize_participant as _normalize_participant  # noqa: E402 (stdlib only)
+
+
 def _norm_participant(s) -> str:
     """Normalize a Participant ID to ONE canonical identity used everywhere — the in-app
     report guard, the runs/ folder name, and the join key. Keeps only the path-safe
     characters _save_run would, so in-app identity == on-disk identity == join key (two IDs
-    that collapse to the same runs/ folder also compare equal in the guard, and vice versa)."""
-    return "".join(c for c in (s or "") if c.isalnum() or c in "._-")
+    that collapse to the same runs/ folder also compare equal in the guard, and vice versa).
+    The rule lives in participant_ids (shared with join_outcomes / selfreport_scores, which
+    match on its case-insensitive join_key); unchanged, so existing runs/ folder names stay."""
+    return _normalize_participant(s)
 
 
 def _save_run(participant: str, timepoint: str, entry: dict) -> Path:
@@ -1202,7 +1220,8 @@ def _save_run(participant: str, timepoint: str, entry: dict) -> Path:
     }
     stamp = (entry.get("time") or datetime.now().isoformat()).replace(":", "-").replace(".", "-")
     out_path = out_dir / f"result-{stamp}.json"
-    out_path.write_text(json.dumps(_sanitize(payload), indent=2, default=_json_default), encoding="utf-8")
+    out_path.write_text(json.dumps(_sanitize(_scrub_error_text(payload)), indent=2, default=_json_default),
+                        encoding="utf-8")
     return out_path
 
 
@@ -1229,7 +1248,13 @@ EXPORT_MP_COLS = [k for k in MP_SUMMARY_KEYS if k not in ("mp_model", "mp_versio
 EXPORT_MP_NUMERIC = [k for k in EXPORT_MP_COLS if k != "mp_error"]
 EXPORT_ADDED_COLS = (EXPORT_FACE_COLS_ADDED + EXPORT_VOICE_COLS_ADDED + ["pipeline_epoch"]
                      + EXPORT_QC_COLS + EXPORT_MP_COLS)
-EXPORT_COLS = EXPORT_META_COLS + EXPORT_FACE_COLS + EXPORT_VOICE_COLS + EXPORT_ADDED_COLS
+# The in-app report's scoring-v2 decisions for a same-participant pair — scoring_version, each
+# channel's verdict, the QC messages that block a channel / ask to read it with care — on the Δ row
+# only (blank on pre / post), appended after every earlier column. v2_export runs scoring.score_v2
+# exactly as report_view does, so a group analysis can leave out a pair the report did not score.
+import v2_export  # noqa: E402 (stdlib only; shared with join_outcomes)
+EXPORT_V2_COLS = list(v2_export.V2_COLS)
+EXPORT_COLS = EXPORT_META_COLS + EXPORT_FACE_COLS + EXPORT_VOICE_COLS + EXPORT_ADDED_COLS + EXPORT_V2_COLS
 # CSV exports: <EASE_DATA_DIR>/exports under the launcher, else the project-local _exports/.
 # Gradio serves a file a handler returns (the Download CSV button) only from its upload folder,
 # the working directory, the system temp folder (here STAGE_TMP) or launch(allowed_paths=…). Under
@@ -1282,8 +1307,10 @@ def _qc_export_cols(findings, timepoints, paired) -> dict:
 def export_csv(state):
     """Write a de-identified results CSV for the current participant and return its path
     (for the download button). Long format: a `pre` row, a `post` row, and — when both exist
-    for the SAME participant — a `delta` row (post − pre) for every numeric channel. Contains
-    only study ID / numeric face & voice markers / QC statuses; NO raw clips, file names, or paths."""
+    for the SAME participant — a `delta` row (post − pre) for every numeric channel, plus the
+    report's v2 decisions (EXPORT_V2_COLS); the arousal-index Δ is blank when its components differ
+    pre vs post. Missing / non-finite values are blank cells. Contains only study ID / numeric face &
+    voice markers / QC statuses; NO raw clips, file names, or paths."""
     b, p = state.get("baseline"), state.get("post")
     pre_row = _export_row(b, "pre") if b else None
     post_row = _export_row(p, "post") if p else None
@@ -1304,6 +1331,11 @@ def export_csv(state):
                 drow[c] = round(pv - bv, 4) if (bv is not None and pv is not None) else ""
             if pre_row["pipeline_epoch"] == post_row["pipeline_epoch"]:
                 drow["pipeline_epoch"] = pre_row["pipeline_epoch"]
+            # vocal_arousal_index averages whichever of its components are finite: one finite on
+            # one side only moves the index with no real change, so that Δ is left blank.
+            if not v2_export.arousal_delta_ok(b.get("voice_stress"), p.get("voice_stress")):
+                drow["vocal_arousal_index"] = ""
+            drow.update(v2_export.v2_columns(b, p))
             rows.append(drow)
 
     # QC note flags (notes only — they never change a status). Same-participant pair → the
@@ -1320,8 +1352,19 @@ def export_csv(state):
         w = csv.DictWriter(f, fieldnames=EXPORT_COLS)
         w.writeheader()
         for r in rows:
-            w.writerow({c: ("" if r.get(c) is None else r.get(c)) for c in EXPORT_COLS})
+            w.writerow({c: _export_cell(c, r.get(c)) for c in EXPORT_COLS})
     return str(out)
+
+
+def _export_cell(col, v):
+    """One CSV cell: blank for a missing or non-finite number — never the text 'nan' / 'inf',
+    which R's read.csv does not read as missing — and error text (mp_error) with the home folder
+    shown as '~'. Every other value is written as it is."""
+    if v is None or (isinstance(v, (float, np.floating)) and not math.isfinite(v)):
+        return ""
+    if isinstance(v, str) and col.endswith("error"):
+        return _scrub_home(v)
+    return v
 
 
 # While do_analyze runs, EASE_TEMP_DIR holds an empty analysing-<pid>-<id> file (only under the

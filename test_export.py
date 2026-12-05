@@ -4,8 +4,15 @@
 Run in .venv:  .venv/bin/python test_export.py
 """
 import csv
+import json
+import tempfile
+from pathlib import Path
+
+import numpy as np
 
 import app
+import participant_ids
+import scoring
 
 # The export header BEFORE the 2026-10 additions — new columns may only be appended after it.
 OLD_EXPORT_COLS = ["participant", "timepoint", "face_status", "voice_status", "silent_speech_flag",
@@ -23,6 +30,8 @@ MP_EXPORT_COLS = ["mp_brow_down", "mp_brow_inner_up", "mp_inner_brow_dist_iod", 
                   "mp_inner_brow_dist_iod_median", "mp_inner_brow_dist_iod_sd",
                   "mp_brow_eye_dist_iod_median", "mp_brow_eye_dist_iod_sd",
                   "mp_n_frames", "mp_n_sampled", "mp_detect_rate", "mp_error"]
+# The in-app report's scoring-v2 decisions (Δ row only) — appended after the MediaPipe columns.
+V2_EXPORT_COLS = ["scoring_version", "face_v2_verdict", "voice_v2_verdict", "v2_qc_blocks", "v2_qc_warnings"]
 
 
 def _entry(pid, fs, f0, dur):
@@ -53,6 +62,131 @@ def _entry_v2(pid, n=20, n_sampled=20, sr=48000, f0=20.0, au04=0.1):
 def _read(path):
     with open(path, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
+
+
+def _check(name, fn):
+    """(name, passed) — an exception inside the check is a FAIL with its reason, not a crash."""
+    try:
+        return name, bool(fn())
+    except Exception as e:  # noqa: BLE001
+        return f"{name}  [{type(e).__name__}: {e}]", False
+
+
+def _rows(state):
+    return {r["timepoint"]: r for r in _read(app.export_csv(state))}
+
+
+def _pair(**post_voice):
+    """A clean same-participant 2026-10 pair (face within noise, pitch 1 st lower → toward)."""
+    st = {"baseline": _entry_v2("EASE-7", f0=20.0), "post": _entry_v2("EASE-7", f0=19.0)}
+    st["post"]["voice_stress"].update(post_voice)
+    return st
+
+
+def _save_with_errors(home):
+    """_save_run into a temp runs/ for an entry whose error text names the home folder."""
+    saved_runs = app.RUNS_DIR
+    with tempfile.TemporaryDirectory() as td:
+        app.RUNS_DIR = Path(td)
+        try:
+            e = _entry_v2("EASE-7")
+            e["voice_stress"] = {"error": f"RuntimeError: cannot read {home}/Desktop/EASE/clip.wav"}
+            e["face"]["mp_error"] = f"exit 1 ({home}\\AppData\\x.task)"
+            return app._save_run("EASE-7", "pre", e).read_text(encoding="utf-8")
+        finally:
+            app.RUNS_DIR = saved_runs
+
+
+def v2_and_housekeeping_checks(st5, r5):
+    """F3: the in-app report's v2 decisions on the Δ row; the arousal-index Δ rule.
+    F8: blank (never 'nan') cells; the home folder never persisted in error text."""
+    # ── v2 decisions: score_v2 exactly as app.report_view calls it ────────────────────────
+    s5 = scoring.score_v2(st5["baseline"], st5["post"])
+    d5 = r5["delta"]
+    clean = _rows(_pair())["delta"]
+    short = _rows(_pair(duration_s=12.0))["delta"]
+    ratio = _rows(_pair(duration_s=25.0))["delta"]
+    sp = _pair()
+    sp["post"]["silent_speech_flag"] = True
+    speech = _rows(sp)["delta"]
+    checks = [
+        _check("Δ row: scoring_version", lambda: d5["scoring_version"] == scoring.SCORING_VERSION),
+        _check("Δ row: per-channel v2 verdicts = score_v2 (both not evaluable here)",
+               lambda: d5["face_v2_verdict"] == s5["channels"]["face"]["verdict"] == "not_evaluable"
+               and d5["voice_v2_verdict"] == s5["channels"]["voice"]["verdict"] == "not_evaluable"),
+        _check("Δ row: blocking reasons as text (face frames + recording settings)",
+               lambda: "too few face frames" in d5["v2_qc_blocks"].lower()
+               and "different recording settings" in d5["v2_qc_blocks"].lower()),
+        _check("Δ row: warnings as text (frame counts differ)",
+               lambda: "frame counts differ" in d5["v2_qc_warnings"].lower()),
+        _check("v2 columns blank on the pre / post rows",
+               lambda: all(r5[tp][c] == "" for tp in ("pre", "post") for c in V2_EXPORT_COLS)),
+        _check("clean pair: face within_noise · voice toward · no QC text",
+               lambda: (clean["face_v2_verdict"], clean["voice_v2_verdict"], clean["v2_qc_blocks"],
+                        clean["v2_qc_warnings"]) == ("within_noise", "toward", "", "")),
+        _check("short description clip → voice not_evaluable, reason exported (face still scored)",
+               lambda: short["voice_v2_verdict"] == "not_evaluable" and "too short" in short["v2_qc_blocks"]
+               and short["face_v2_verdict"] == "within_noise"),
+        _check("description-clip length ratio → voice not_evaluable, reason exported",
+               lambda: ratio["voice_v2_verdict"] == "not_evaluable"
+               and "differ a lot in length" in ratio["v2_qc_blocks"]),
+        _check("speech in the silent clip → warning text on the Δ row",
+               lambda: "speech detected" in speech["v2_qc_warnings"].lower()),
+    ]
+
+    # ── arousal-index Δ: blank when the finite components differ pre vs post ───────────────
+    rs = _rows(_pair(vocal_arousal_index=-0.2))
+    checks.append(_check("arousal Δ = post − pre when the same components are finite",
+                         lambda: abs(float(rs["delta"]["vocal_arousal_index"]) - 0.3) < 1e-9))
+    for comp in ("jitter", "shimmer_dB", "loudness_mean", "F0_mean_semitone"):
+        rd = _rows(_pair(vocal_arousal_index=-0.2, **{comp: float("nan")}))
+        checks.append(_check(f"arousal Δ blank when {comp} is missing at post only (index values still exported)",
+                             lambda rd=rd: rd["delta"]["vocal_arousal_index"] == ""
+                             and rd["pre"]["vocal_arousal_index"] == "-0.5"
+                             and rd["post"]["vocal_arousal_index"] == "-0.2"))
+
+    # ── F8: blank instead of 'nan' / 'inf' ───────────────────────────────────────────────
+    st9 = _pair()
+    st9["baseline"]["face"]["AU06"] = float("nan")
+    st9["baseline"]["voice_stress"]["HNR_dB"] = float("nan")
+    st9["post"]["face"]["duchenne_std"] = np.float32("nan")
+    st9["post"]["voice_stress"]["F0_variability"] = float("inf")
+    rows9 = _read(app.export_csv(st9))
+    r9 = {r["timepoint"]: r for r in rows9}
+    checks.append(_check("non-finite values → blank cells on the pre / post rows",
+                         lambda: (r9["pre"]["AU06"], r9["pre"]["HNR_dB"], r9["post"]["duchenne_std"],
+                                  r9["post"]["F0_variability"]) == ("", "", "", "")))
+    checks.append(_check("no cell anywhere reads nan / inf",
+                         lambda: not any(str(v).strip().lower() in ("nan", "inf", "-inf")
+                                         for r in rows9 for v in r.values())))
+
+    # ── F8: the home folder never persisted in error text ─────────────────────────────────
+    home = str(Path.home())
+    st10 = _pair()
+    st10["post"]["face"]["mp_error"] = f"cannot open {home}/Library/EASE/model.task"
+    r10 = _rows(st10)
+    checks.append(_check("export: mp_error keeps the reason, home folder → '~'",
+                         lambda: r10["post"]["mp_error"] == "cannot open ~/Library/EASE/model.task"))
+    text = _save_with_errors(home)
+    doc = json.loads(text)
+    checks.append(_check("saved result JSON: home folder → '~' in error text",
+                         lambda: home not in text
+                         and doc["voice_stress"]["error"] == "RuntimeError: cannot read ~/Desktop/EASE/clip.wav"
+                         and doc["face"]["mp_error"] == "exit 1 (~\\AppData\\x.task)"))
+    checks.append(_check("saved result JSON: measurements untouched by the scrub",
+                         lambda: doc["face"]["tension_au"] == 0.1 and doc["face"]["n_frames"] == 20
+                         and doc["participant"] == "EASE-7"))
+
+    # ── ONE participant-ID rule (participant_ids), unchanged for runs/ folder names ─────────
+    cases = {"EASE 001": "EASE001", "ease-01": "ease-01", "P.1_x": "P.1_x", "": "", None: "",
+             "Ünï 7/../": "Ünï7..", "a\tb": "ab"}
+    checks.append(_check("app._norm_participant == participant_ids.normalize_participant, same output as before",
+                         lambda: all(app._norm_participant(k) == v == participant_ids.normalize_participant(k)
+                                     for k, v in cases.items())))
+    checks.append(_check("join_key = the same rule + casefold",
+                         lambda: participant_ids.join_key("EASE 001") == participant_ids.join_key("ease001")
+                         == "ease001"))
+    return checks
 
 
 def main() -> int:
@@ -102,10 +236,10 @@ def main() -> int:
     # ── 2026-10 additions: APPENDED after every old column, never reordered ───────────
     checks.append(("old columns unchanged, same order, at the front",
                    app.EXPORT_COLS[:len(OLD_EXPORT_COLS)] == OLD_EXPORT_COLS))
-    checks.append(("new columns appended at the end, in order (2026-10 QC, then MediaPipe)",
-                   app.EXPORT_COLS[len(OLD_EXPORT_COLS):] == ADDED_EXPORT_COLS + MP_EXPORT_COLS))
+    checks.append(("new columns appended at the end, in order (2026-10 QC, MediaPipe, then v2)",
+                   app.EXPORT_COLS[len(OLD_EXPORT_COLS):] == ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS))
     checks.append(("CSV header == old whitelist + appended columns",
-                   list(header) == OLD_EXPORT_COLS + ADDED_EXPORT_COLS + MP_EXPORT_COLS))
+                   list(header) == OLD_EXPORT_COLS + ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS))
     checks.append(("old-format entries: appended cells blank, qc flags False/blank",
                    by_tp["pre"]["n_sampled"] == "" and by_tp["pre"]["pipeline_epoch"] == ""
                    and by_tp["pre"]["qc_face_few_frames"] == "False"
@@ -161,6 +295,8 @@ def main() -> int:
     checks.append(("mismatched participants → pre-vs-post flags blank, own few-frames flag kept",
                    r6["pre"]["qc_voice_sr_mismatch"] == "" and r6["post"]["qc_voice_sr_mismatch"] == ""
                    and r6["post"]["qc_face_few_frames"] == "True" and r6["pre"]["qc_face_few_frames"] == "False"))
+
+    checks += v2_and_housekeeping_checks(st5, r5)
 
     print("── data-export (download CSV) ──")
     ok = True

@@ -7,6 +7,8 @@
 Run:  .venv/bin/python test_offline_fixes.py     (exit 0 = PASS, 1 = FAIL)
 """
 
+import contextlib
+import io
 import json
 import sys
 import tempfile
@@ -91,9 +93,16 @@ def main() -> int:
         {"participant": "P2", "timepoint": "pre", "PSS10_total": 18.0},
         {"participant": "P2", "timepoint": "post", "PSS10_total": 17.0},
     ])
-    deltas = S.compute_deltas(long).set_index("participant")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        deltas = S.compute_deltas(long).set_index("participant")
     checks.append(("duplicate pre rows → dup_flag True", bool(deltas.loc["P1", "dup_flag"]) is True))
     checks.append(("clean participant → dup_flag False", bool(deltas.loc["P2", "dup_flag"]) is False))
+    # the warning states the rule that settled it (no event names here → equally canonical/complete
+    # → the first row), never a silent row-order pick
+    checks.append(("duplicate warning names the participant + states the rule",
+                   "P1" in err.getvalue() and "canonical" in err.getvalue() and "first" in err.getvalue()))
+    checks.append(("tie → the first pre row is used (20.0)", float(deltas.loc["P1", "PSS10_total_pre"]) == 20.0))
 
     print("── codex-review fixes (offline: join + selfreport) ──")
     ok = True

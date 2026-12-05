@@ -5,9 +5,17 @@ expected PSS-10 total, PANAS PA/NA, and DASS-21 subscale scores (including the
 reverse-scoring and the DASS ×2 step), plus proration and NaN-flag cases, and
 asserts the module reproduces those exact numbers.
 
+Linkage checks (F2): record_id is read as text ("001" stays "001"); an unmapped REDCap event is
+warned about (raw value + participants + CONFIG['timepoint_map']); several events that map to the
+same timepoint are settled by the rule — canonical event name ("post", "post_arm_1") over an
+alias ("followup…"), then the most complete row, then the first — always with a warning; deltas
+pair pre with post on the shared join key (participant_ids.join_key).
+
 Run:  .venv-outcomes/bin/python test_selfreport_scores.py
 """
 
+import contextlib
+import io
 import sys
 import tempfile
 from pathlib import Path
@@ -15,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from selfreport_scores import CONFIG, compute_deltas, load_csv, score_dataframe
+from selfreport_scores import CONFIG, compute_deltas, load_csv, resolve_duplicates, score_dataframe
 
 PA = [1, 3, 5, 9, 10, 12, 14, 16, 17, 19]
 NA = [2, 4, 6, 7, 8, 11, 13, 15, 18, 20]
@@ -100,6 +108,77 @@ EXPECT_DELTA = {  # P1 pre→post
 }
 
 
+def _pss_record(rid, event, v, blank_items=()):
+    """A REDCap row with PSS items all = v (total = 2v + 16 after reverse-scoring), the other
+    scales complete; blank_items left empty."""
+    r = {"record_id": rid, "redcap_event_name": event}
+    set_scale(r, "PSS10", v)
+    set_scale(r, "PANAS", 3)
+    set_scale(r, "DASS21", 1)
+    blank(r, "PSS10", blank_items)
+    return r
+
+
+def _stderr_of(fn, *args, **kw):
+    buf = io.StringIO()
+    with contextlib.redirect_stderr(buf):
+        out = fn(*args, **kw)
+    return out, buf.getvalue()
+
+
+def linkage_checks(td):
+    """F2: record_id read as text; unmapped events warned; duplicate events settled by the rule
+    (canonical name > most complete > first), with a warning; deltas pair on the shared join key."""
+    checks = []
+    recs = [
+        _pss_record("001", "pre", 1), _pss_record("001", "post", 2),
+        # unmapped event: P6 has no usable pre
+        _pss_record("P6", "pre_session_arm_1", 1), _pss_record("P6", "post_arm_1", 2),
+        # P3: an alias (followup) row comes FIRST, the canonical post_arm_1 row second
+        _pss_record("P3", "pre_arm_1", 1), _pss_record("P3", "followup_arm_1", 3), _pss_record("P3", "post_arm_1", 2),
+        # P4: two canonical post rows; the first is less complete (PSS blank → NaN)
+        _pss_record("P4", "pre", 1), _pss_record("P4", "post", 3, blank_items=(1, 2, 3)), _pss_record("P4", "post_arm_1", 2),
+        # P5: two canonical, equally complete post rows → the first wins
+        _pss_record("P5", "pre", 1), _pss_record("P5", "post", 1), _pss_record("P5", "post_arm_1", 2),
+        # P7: the same person typed with and without a space across events
+        _pss_record("EASE 007", "pre", 1), _pss_record("EASE007", "post", 2),
+    ]
+    path = Path(td) / "linkage_export.csv"
+    pd.DataFrame(recs).to_csv(path, index=False)
+    long, err = _stderr_of(score_dataframe, load_csv(str(path)))
+    checks.append(("record_id '001' stays '001' (read as text)", "001" in set(long["participant"])))
+    checks.append(("unmapped event warned: raw value + participant + CONFIG['timepoint_map']",
+                   "pre_session_arm_1" in err and "P6" in err and "CONFIG['timepoint_map']" in err))
+    checks.append(("mapped events never warned as unmapped",
+                   "followup_arm_1" not in err and "'post_arm_1'" not in err and "'pre_arm_1'" not in err))
+
+    deltas, err2 = _stderr_of(compute_deltas, long)
+    by = deltas.set_index("participant")
+    checks.append(("P6 (unmapped pre) gets no delta row", "P6" not in by.index))
+    checks.append(("P3: canonical post_arm_1 beats the alias followup_arm_1 (even listed first)",
+                   by.loc["P3", "PSS10_total_post"] == 20))
+    checks.append(("P4: among canonical events the most complete row wins",
+                   by.loc["P4", "PSS10_total_post"] == 20))
+    checks.append(("P5: a full tie keeps the first row", by.loc["P5", "PSS10_total_post"] == 18))
+    checks.append(("dup_flag set for every resolved duplicate",
+                   all(bool(by.loc[p, "dup_flag"]) for p in ("P3", "P4", "P5"))
+                   and not bool(by.loc["001", "dup_flag"])))
+    checks.append(("duplicate warning names the participant and the raw events, and the rule",
+                   all(p in err2 for p in ("P3", "P4", "P5"))
+                   and "followup_arm_1" in err2 and "post_arm_1" in err2 and "canonical" in err2))
+    checks.append(("deltas pair 'EASE 007' with 'EASE007' (shared join key)",
+                   any(str(p).replace(" ", "") == "EASE007" for p in by.index)
+                   and len([p for p in by.index if str(p).replace(" ", "") == "EASE007"]) == 1))
+
+    resolved, err3 = _stderr_of(resolve_duplicates, long)
+    p3_post = resolved[(resolved["participant"] == "P3") & (resolved["timepoint"] == "post")]
+    checks.append(("resolve_duplicates: one row per participant × timepoint, the rule's pick",
+                   not resolved.duplicated(["participant", "timepoint"]).any()
+                   and len(p3_post) == 1 and p3_post["PSS10_total"].iloc[0] == 20
+                   and p3_post["redcap_event"].iloc[0] == "post_arm_1" and "P3" in err3))
+    return checks
+
+
 def main() -> int:
     ok = True
     with tempfile.TemporaryDirectory() as td:
@@ -149,6 +228,11 @@ def main() -> int:
             ok = False
         else:
             print("  ✓ P2 correctly excluded from deltas (no post timepoint)")
+
+        print("\n  linkage (IDs as text · unmapped events · duplicate-event rule · join key):")
+        for name, passed in linkage_checks(td):
+            print(f"    {'✓' if passed else '✗ FAIL'} {name}")
+            ok = ok and passed
 
     print("\nRESULT:", "PASS ✅" if ok else "FAIL ❌")
     return 0 if ok else 1
