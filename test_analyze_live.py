@@ -93,8 +93,42 @@ def main() -> int:
         st, msg, chart, status = outs[-1]
         checks.append(("an exception ends with a usable message (no crash)",
                        st == {"keep": 1} and "Analysis error" in msg and "worker exploded" in msg))
+        # ── the page's lock: while one card is analyzed, both Analyze buttons and Start over are
+        # disabled (another Analyze or a reset mid-run would be overwritten by this run's result)
+        app.analyze_card = fake_card
+        outs = list(app.analyze_card_page("s.mp4", "r.mp4", "P1", "baseline", {}))
+        locked = {"__type__": "update", "interactive": False}
+        checks.append(("lock: the first update disables both Analyze buttons and Start over",
+                       len(outs[0]) == 7 and all(o == locked for o in outs[0][4:])))
+        checks.append(("lock: later updates leave the buttons alone",
+                       all(_is_skip(o) for out in outs[1:] for o in out[4:])))
+        checks.append(("lock: the result is analyze_card_live's",
+                       outs[-1][:4] == ({"baseline": {"ok": 1}}, "MSG", "CHART", outs[-1][3])
+                       and _is_skip(outs[-1][3])))
+        checks.append(("unlock: all three buttons enabled again",
+                       app.unlock_buttons() == ({"__type__": "update", "interactive": True},) * 3))
     finally:
         app.analyze_card = real_card
+
+    # ── the page wiring: lock on click, unlock as the chain's LAST step (after the used clips
+    # are cleared, so a click can no longer send the deleted clips) ──
+    demo = app.build_ui()
+    by_id = {b.elem_id: b for b in demo.blocks.values() if getattr(b, "elem_id", None)}
+    fns = list(demo.fns.values())
+    buttons = [by_id["ease-before-analyze"]._id, by_id["ease-after-analyze"]._id, by_id["ease-reset"]._id]
+    for side in ("before", "after"):
+        click = [f for f in fns if (by_id[f"ease-{side}-analyze"]._id, "click") in f.targets]
+        ok = len(click) == 1 and [o._id for o in click[0].outputs[4:]] == buttons
+        checks.append((f"{side}: Analyze outputs include both Analyze buttons and Start over", ok))
+        chain, cur = [], click[0] if click else None
+        while cur is not None:
+            nxt = [f for f in fns if f.trigger_after == cur._id]
+            cur = nxt[0] if len(nxt) == 1 else None
+            if cur is not None:
+                chain.append(cur)
+        checks.append((f"{side}: the chain's last step unlocks the three buttons",
+                       bool(chain) and chain[-1].fn is app.unlock_buttons
+                       and [o._id for o in chain[-1].outputs] == buttons))
 
     # ── the status line itself ──
     line = UI.card_running_html("Step 2 of 3 · measuring the voice", 12.7)

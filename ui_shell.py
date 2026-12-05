@@ -200,6 +200,55 @@ def _status_div(kind: str, text: str) -> str:
             f"{html.escape(text)}</div>")
 
 
+# ── saved results for the ID typed (resume after a refresh or a restart) ──
+LOAD_SAVED_LABEL = "Load saved results"
+_TP_WORDS = {"baseline": "before", "post": "after"}
+
+
+def fmt_capture_time(iso) -> str:
+    """'2026-12-05T14:02:03.1' → '5 Dec 2026, 14:02' (the text as it is if it is not a time)."""
+    from datetime import datetime
+    try:
+        t = datetime.fromisoformat(str(iso))
+    except (TypeError, ValueError):
+        return str(iso)
+    return f"{t.day} {t:%b %Y, %H:%M}"
+
+
+def saved_notice_html(participant: str, times: Mapping, skipped: int = 0) -> str:
+    """The notice under the ID: which saved results this session can load, and when each was
+    analyzed; and how many saved files for the ID could not be used."""
+    parts = []
+    if times:
+        each = "; ".join(f"{_TP_WORDS[lb]} massage analyzed {fmt_capture_time(times[lb])}"
+                         for lb in ("baseline", "post") if lb in times)
+        parts.append(f"<p>Saved results for <b>{html.escape(participant)}</b> are on this computer: "
+                     f"{html.escape(each)}. Load them to make the report without analyzing again.</p>")
+    if skipped:
+        files = "1 saved file" if skipped == 1 else f"{skipped} saved files"
+        parts.append(f'<p class="ease-saved-skipped">{files} for this ID could not be loaded '
+                     "(unreadable, or saved by a different EASE version).</p>")
+    return f'<div class="ease-saved" role="status">{"".join(parts)}</div>' if parts else ""
+
+
+def saved_loaded_html(participant: str, loaded: list, state: Mapping | None) -> str:
+    """The notice after Load: what was loaded, and the next step."""
+    what = " and ".join(_TP_WORDS[lb] for lb in loaded)
+    noun = "results" if len(loaded) > 1 else "result"
+    missing = [lb for lb in ("baseline", "post") if not isinstance((state or {}).get(lb), Mapping)]
+    nxt = ("Press Generate report to see the change." if not missing
+           else f"Analyze the {_TP_WORDS[missing[0]]} recording, then press Generate report.")
+    return (f'<div class="ease-saved" role="status"><p>Loaded the saved {what} {noun} for '
+            f"<b>{html.escape(participant)}</b>. {nxt}</p></div>")
+
+
+def loaded_card_md(label: str, iso) -> str:
+    """A card's message after its result was loaded from this computer."""
+    return (f"**{CARD_TITLES.get(label, label)}: loaded.** Analyzed {fmt_capture_time(iso)} and saved "
+            "on this computer. Its clips were deleted after that analysis, so to replace this result, "
+            "upload both clips again and analyze.")
+
+
 def card_running_html(stage: str | None, seconds: float) -> str:
     """The card's status line while its Analyze runs: the step it is on (do_analyze's own words,
     e.g. "Step 1 of 3 · reading the face in the silent clip") and the whole seconds so far. No
@@ -236,9 +285,10 @@ def card_status_html(state: Mapping | None, label: str, stale: bool = False) -> 
     if blocking:
         return _status_div("warn", "Analyzed with warnings — " + "; ".join(reasons + blocking)
                            + " — " + RERECORD_NOTE)
+    loaded = " · loaded from this computer" if entry.get("loaded") else ""
     if reasons:
-        return _status_div("warn", "Analyzed with warnings — " + "; ".join(reasons))
-    return _status_div("ok", "Analyzed ✓")
+        return _status_div("warn", "Analyzed with warnings — " + "; ".join(reasons) + loaded)
+    return _status_div("ok", "Analyzed ✓" + loaded)
 
 
 def _entry_time(state: Mapping | None, label: str):

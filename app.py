@@ -1712,6 +1712,126 @@ def analyze_card_live(silent_clip, reading_clip, participant, label, state):
     yield st, msg, chart, gr.skip()
 
 
+def analyze_card_page(silent_clip, reading_clip, participant, label, state):
+    """analyze_card_live plus the page's lock. Its first update also disables both Analyze
+    buttons and Start over: a second Analyze or a reset in the middle of a run would be
+    overwritten when this run returns its result (Gradio already ignores a repeat click on the
+    SAME busy button). The chain's last step (unlock_buttons) enables them again, after the
+    used clips are cleared, so a click can no longer send clips that are already deleted.
+    Yields (session, message, chart, status line, before button, after button, Start over)."""
+    lock = (gr.update(interactive=False),) * 3
+    first = True
+    for out in analyze_card_live(silent_clip, reading_clip, participant, label, state):
+        yield (*out, *(lock if first else (gr.skip(),) * 3))
+        first = False
+
+
+def unlock_buttons():
+    """Both Analyze buttons and Start over enabled again (the last step after an Analyze)."""
+    return (gr.update(interactive=True),) * 3
+
+
+# ── resume a participant from the results saved on this computer ──
+# The page keeps results in memory only. A page refresh, or EASE closed between the before and
+# after recordings, loses them from the page, and the clips are deleted after analysis. Every
+# result is also saved (_save_run), so typing the ID offers to load the saved ones. Read only.
+_SAVED_TIMEPOINTS = (("baseline", "pre"), ("post", "post"))
+
+
+def _saved_order(path: Path):
+    """Newest last: the capture stamp in the file name (result-<ISO>.json sorts with capture
+    time), as join_outcomes picks it; a bare legacy result.json is the oldest."""
+    return (0, "") if path.name == "result.json" else (1, path.name)
+
+
+def _entry_from_saved(payload: dict) -> dict:
+    """A saved result (_save_run's payload) back in the session's shape (do_analyze's state[label])."""
+    return {"face": payload.get("face"),
+            "face_score": (payload.get("scores") or {}).get("face"),
+            "voice_stress": payload.get("voice_stress"),
+            "face_status": payload.get("face_status"),
+            "voice_status": payload.get("voice_status"),
+            "silent_speech_flag": bool(payload.get("silent_speech_flag")),
+            "audio_missing": bool(payload.get("audio_missing")),
+            "participant": payload.get("participant"),
+            "time": payload.get("time"),
+            "provenance": payload.get("provenance"),
+            "saved": True, "loaded": True}
+
+
+def find_saved_results(participant):
+    """({label: entry}, skipped) — the newest saved result of this participant at each timepoint
+    (runs/<ID>_pre, runs/<ID>_post; the ID exactly as the app saves it, leading zeros kept).
+    `skipped` counts newer files that could not be used: unreadable, another result schema, or
+    naming another participant or timepoint. Read only: nothing is written or deleted."""
+    pid = _norm_participant(participant)
+    found, skipped = {}, 0
+    if not pid:
+        return found, skipped
+    for label, tp in _SAVED_TIMEPOINTS:
+        folder = RUNS_DIR / f"{pid}_{tp}"
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.glob("result*.json"), key=_saved_order, reverse=True):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                ok = (isinstance(payload, dict)
+                      and payload.get("schema_version") == RESULT_SCHEMA_VERSION
+                      and payload.get("participant") == pid and payload.get("timepoint") == tp)
+            except (OSError, ValueError):
+                ok = False
+            if ok:
+                found[label] = _entry_from_saved(payload)
+                break
+            skipped += 1
+    return found, skipped
+
+
+def _same_capture(entry, saved) -> bool:
+    return (isinstance(entry, dict) and entry.get("participant") == saved.get("participant")
+            and entry.get("time") == saved.get("time"))
+
+
+def _saved_offer(participant, state):
+    found, skipped = find_saved_results(participant)
+    offer = {label: e for label, e in found.items() if not _same_capture((state or {}).get(label), e)}
+    return offer, skipped
+
+
+def saved_results_offer(participant, state):
+    """(notice html, Load button update) for the ID typed: the saved results this session does
+    not already hold, with their analysis times. Nothing (and the button hidden) when there are
+    none, or the ID is blank."""
+    offer, skipped = _saved_offer(participant, state)
+    if not offer and not skipped:
+        return "", gr.update(visible=False)
+    note = UI.saved_notice_html(_norm_participant(participant),
+                                {label: e.get("time") for label, e in offer.items()}, skipped)
+    return note, gr.update(visible=bool(offer))
+
+
+def load_saved_results(participant, state):
+    """The Load button: the offered saved results into the session. Returns (session, before
+    message, after message, before status, after status, notice, Load button, before pending,
+    after pending); a card with nothing loaded is left as it is (gr.skip())."""
+    offer, skipped = _saved_offer(participant, state)
+    state = state if isinstance(state, dict) else {}
+    msgs, stats, pend = {}, {}, {}
+    for label in ("baseline", "post"):
+        if label in offer:
+            state[label] = offer[label]
+            msgs[label] = UI.loaded_card_md(label, offer[label].get("time"))
+            stats[label] = UI.card_status_html(state, label)
+            pend[label] = None
+        else:
+            msgs[label] = stats[label] = pend[label] = gr.skip()
+    pid = _norm_participant(participant)
+    note = (UI.saved_loaded_html(pid, [lb for lb in ("baseline", "post") if lb in offer], state)
+            if offer else saved_results_offer(participant, state)[0])
+    return (state, msgs["baseline"], msgs["post"], stats["baseline"], stats["post"],
+            note, gr.update(visible=False), pend["baseline"], pend["post"])
+
+
 _STATUS_DOT = {"green": "toward", "gray": "within", "amber": "away", "na": "n/a"}
 
 # ─────────────────────────── the report (scoring v2) ───────────────────────────
@@ -2117,6 +2237,11 @@ def build_ui():
                 value="", label=UI.PARTICIPANT_LABEL, placeholder=UI.PARTICIPANT_PLACEHOLDER,
                 info=UI.PARTICIPANT_INFO, elem_id="ease-participant",
             )
+            # saved results for this ID (a refresh or a restart between before and after)
+            saved_notice = gr.HTML("", visible=False, elem_id="ease-saved-notice",
+                                   elem_classes=["ease-saved-notice"])
+            load_btn = gr.Button(UI.LOAD_SAVED_LABEL, variant="secondary", size="sm", visible=False,
+                                 elem_id="ease-load-saved")
 
         def _clip(kind, elem_id):
             # sources=["upload"] + format=None => Gradio returns the uploaded file untouched (no
@@ -2233,29 +2358,43 @@ def build_ui():
             # a real generator function, so Gradio streams it (the card's status line is the
             # progress: show_progress hidden, no spinner over the message or the chart)
             def run(sil, rdg, pid, s):
-                yield from analyze_card_live(sil, rdg, pid, label, s)
+                yield from analyze_card_page(sil, rdg, pid, label, s)
             return run
 
-        bl_btn.click(
-            _analyze_live("baseline"),
-            inputs=[bl_silent, bl_reading, participant_box, session],
-            outputs=[session, bl_out, circumplex_img, bl_status],
-            show_progress="hidden",
-        ).then(_after_analyze("baseline"), inputs=[session, bl_pending, bl_silent, bl_reading],
-               outputs=[bl_status, bl_pending],
-               **_quiet).then(_report_after_analyze, inputs=[session, report_basis],
-                              outputs=[report_head, report_md, report_basis], **_quiet).then(
-            _clear_deleted_clips, inputs=[bl_silent, bl_reading], outputs=[bl_silent, bl_reading], **_quiet)
-        po_btn.click(
-            _analyze_live("post"),
-            inputs=[po_silent, po_reading, participant_box, session],
-            outputs=[session, po_out, circumplex_img, po_status],
-            show_progress="hidden",
-        ).then(_after_analyze("post"), inputs=[session, po_pending, po_silent, po_reading],
-               outputs=[po_status, po_pending],
-               **_quiet).then(_report_after_analyze, inputs=[session, report_basis],
-                              outputs=[report_head, report_md, report_basis], **_quiet).then(
-            _clear_deleted_clips, inputs=[po_silent, po_reading], outputs=[po_silent, po_reading], **_quiet)
+        def _offer(pid, s):
+            note, btn = saved_results_offer(pid, s)
+            return gr.update(value=note, visible=bool(note)), btn
+
+        def _load(pid, s):
+            out = list(load_saved_results(pid, s))
+            out[5] = gr.update(value=out[5], visible=bool(out[5]))
+            return tuple(out)
+
+        _lockable = [bl_btn, po_btn, reset_btn]
+        for _btn, _label, _sil, _rdg, _out, _status, _pend in (
+                (bl_btn, "baseline", bl_silent, bl_reading, bl_out, bl_status, bl_pending),
+                (po_btn, "post", po_silent, po_reading, po_out, po_status, po_pending)):
+            _btn.click(
+                _analyze_live(_label),
+                inputs=[_sil, _rdg, participant_box, session],
+                outputs=[session, _out, circumplex_img, _status, *_lockable],
+                show_progress="hidden",
+            ).then(_after_analyze(_label), inputs=[session, _pend, _sil, _rdg],
+                   outputs=[_status, _pend],
+                   **_quiet).then(_report_after_analyze, inputs=[session, report_basis],
+                                  outputs=[report_head, report_md, report_basis], **_quiet).then(
+                _clear_deleted_clips, inputs=[_sil, _rdg], outputs=[_sil, _rdg], **_quiet).then(
+                _offer, inputs=[participant_box, session], outputs=[saved_notice, load_btn], **_quiet).then(
+                unlock_buttons, outputs=_lockable, **_quiet)   # last: after the used clips are cleared
+
+        # the ID typed → saved results for it on this computer; Load → into the session
+        participant_box.change(_offer, inputs=[participant_box, session],
+                               outputs=[saved_notice, load_btn], **_quiet)
+        load_btn.click(_load, inputs=[participant_box, session],
+                       outputs=[session, bl_out, po_out, bl_status, po_status, saved_notice, load_btn,
+                                bl_pending, po_pending], **_quiet).then(
+            _report_after_analyze, inputs=[session, report_basis],
+            outputs=[report_head, report_md, report_basis], **_quiet)
         # report_view's details start closed (show_details=False); the report's own ▶ opens them
         report_btn.click(report_view, inputs=[session],
                          outputs=[report_head, circumplex_img, report_md]).then(

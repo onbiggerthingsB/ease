@@ -341,10 +341,12 @@ def _ui_checks(checks):
             wired = (len(d) == 1
                      and same(d[0].inputs, [sil, rdg, pid, session])
                      and same(d[0].outputs, [session, by_id[f"ease-{side}-detail"], chart,
-                                             by_id[f"ease-{side}-status"]]))
+                                             by_id[f"ease-{side}-status"], by_id["ease-before-analyze"],
+                                             by_id["ease-after-analyze"], by_id["ease-reset"]]))
             if wired:
                 _final(d[0].fn(None, None, "P-1", {}))
-            checks.append((f"Analyze {side}: same inputs; outputs + this card's status line", wired))
+            checks.append((f"Analyze {side}: same inputs; outputs + this card's status line + the "
+                           "two Analyze buttons and Start over (locked while it runs)", wired))
             checks.append((f"Analyze {side}: streams (its status line is the progress, no spinner)",
                            wired and inspect.isgeneratorfunction(d[0].fn)
                            and d[0].show_progress == "hidden"))
@@ -432,15 +434,27 @@ def _ui_checks(checks):
                    len(gen_f) == 1
                    and all(f.fn is UI.report_basis and same(f.inputs, [session]) and same(f.outputs, [basis])
                            for f in gen_f)))
-    stale_f = [f for f in report_f if f not in gen_f]
+    # the other followers: the stale-report checks, the saved-results offer refreshed after each
+    # Analyze, and the unlock that ends each Analyze chain (nothing else may hide among them)
+    other_f = [f for f in report_f if f not in gen_f]
+    load_click = [(by_id["ease-load-saved"]._id, "click")]
+    stale_all = [f for f in other_f if same(f.outputs, [report_head, report_md, basis])]
+    stale_f = [f for f in stale_all if by_fid[f.trigger_after].targets != load_click]
+    stale_load = [f for f in stale_all if by_fid[f.trigger_after].targets == load_click]
+    offer_f = [f for f in other_f if same(f.outputs, [by_id["ease-saved-notice"], by_id["ease-load-saved"]])]
+    unlock_f = [f for f in other_f if f.fn is app.unlock_buttons]
     an_ref = {by_fid[f.trigger_after].targets[0][0]: f._id for f in followers
               if by_fid[f.trigger_after].targets[0][1] == "click"}
     checks.append(("one stale-report check after each Analyze's status refresher (session, basis → head, body, basis)",
-                   len(stale_f) == 2 and len(report_f) == 3
+                   len(stale_f) == 2
                    and {f.trigger_after for f in stale_f}
                    == {an_ref.get(by_id[f"ease-{s}-analyze"]._id) for s in ("before", "after")}
                    and all(same(f.inputs, [session, basis]) and same(f.outputs, [report_head, report_md, basis])
-                           for f in stale_f)))
+                           for f in stale_all)))
+    checks.append(("…and one after Load saved results; after each Analyze one offer refresh and one unlock; "
+                   "no other report followers",
+                   len(stale_load) == 1 and len(offer_f) == 2 and len(unlock_f) == 2
+                   and len(other_f) == len(stale_all) + len(offer_f) + len(unlock_f)))
     if stale_f:
         s_old = {"baseline": {"face_status": "ok", "voice_status": "ok", "time": "T1"},
                  "post": {"face_status": "ok", "voice_status": "ok", "time": "T2"}}

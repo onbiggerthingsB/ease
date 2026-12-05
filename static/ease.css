@@ -146,6 +146,18 @@ footer { display: none !important; }
 .ease-status--error { color: var(--ease-red); font-weight: 600; }
 .ease-status--error::before { background: var(--ease-red-dot); }
 
+/* Saved results for the ID typed: a quiet sage note under the field, with its Load button. */
+.ease-saved {
+  margin-top: 4px; padding: 10px 12px; border-radius: 8px;
+  background: var(--ease-sage-wash); color: var(--ease-sage-deep);
+  font-size: 14px; line-height: 1.5;
+}
+.ease-saved p { margin: 0; }
+.ease-saved p + p { margin-top: 4px; }
+.ease-saved-skipped { color: var(--ease-muted); }
+/* [gradio] buttons are full width by default; this one sits under the note at its own size */
+.gradio-container #ease-load-saved { align-self: flex-start; width: auto; min-width: 0; }
+
 /* do_analyze's per-card message: secondary detail, so smaller and quieter. */
 .ease-card-detail { font-size: 14px; line-height: 1.5; color: var(--ease-ink); }
 .ease-card-detail h3 { font-size: 16px; line-height: 1.35; margin: 4px 0 8px; }

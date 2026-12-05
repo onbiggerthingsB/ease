@@ -72,6 +72,7 @@ run "test_report_chart.py — honest change chart: rows, figure, pixels (.venv)"
 run "test_report.py (.venv)"                                  $PY test_report.py
 run "test_routing.py — clip→channel wiring (.venv)"           $PY test_routing.py
 run "test_analyze_live.py — Analyze status line: named steps + seconds (.venv)" $PY test_analyze_live.py
+run "test_resume.py — load a participant's saved results after a refresh (.venv)" $PY test_resume.py
 run "test_review_fixes.py — codex-review fixes (.venv)"       $PY test_review_fixes.py
 run "test_review2_fixes.py — 2nd-review fixes (.venv)"        $PY test_review2_fixes.py
 run "test_export.py — de-identified CSV export (.venv)"       $PY test_export.py
