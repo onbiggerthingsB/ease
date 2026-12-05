@@ -113,7 +113,7 @@ def main() -> int:
 
     # ── contract shape ──
     r = score_v2(_tp(tension=0.30, f0=30.0), _tp(tension=0.10, f0=28.8))
-    checks.append(("scoring_version == v2-2026-10", r["scoring_version"] == "v2-2026-10"))
+    checks.append(("scoring_version == v2-2026-12", r["scoring_version"] == "v2-2026-12"))
     checks.append(("top-level keys exact",
                    set(r) == {"scoring_version", "channels", "descriptors", "tally", "headline", "qc"}))
     checks.append(("exactly two channels: face, voice", list(r["channels"]) == ["face", "voice"]))

@@ -75,7 +75,10 @@ from __future__ import annotations
 
 import math
 
-SCORING_VERSION = "v2-2026-10"
+# v2-2026-12: same markers, bands and votes as v2-2026-10, plus the 2026-12 quality checks (voiced
+# speech, silent-clip length, face at the picture's edge) — a pair can now be not evaluable where
+# v2-2026-10 gave a verdict. No measured value changed.
+SCORING_VERSION = "v2-2026-12"
 
 # ── thresholds ──
 FACE_FLOOR = 0.02          # heuristic: composite below this at PRE and POST = at floor

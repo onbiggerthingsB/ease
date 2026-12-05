@@ -147,7 +147,7 @@ def main() -> int:
         summary = (out / "SUMMARY.txt").read_text(encoding="utf-8") if (out / "SUMMARY.txt").exists() else ""
 
         checks.append(("summary reports N = 5 and the scoring version",
-                       "N = 5" in summary and "Scoring: v2-2026-10" in summary, summary[:200]))
+                       "N = 5" in summary and "Scoring: v2-2026-12" in summary, summary[:200]))
         checks.append(("face: toward 2 of 4 scored, 1 within noise, 1 away (P5 has no face data)",
                        "Brow/forehead composite: toward calmer in 2 of 4 scored pair(s); 1 within noise "
                        "(±0.05), 1 away" in summary, ""))
