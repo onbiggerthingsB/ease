@@ -1,11 +1,13 @@
-"""Plain-language metadata for the EASE objective markers.
+"""Plain-language metadata for the EASE objective markers, aligned with scoring.py (v2).
 
-Shared by the in-app Δ report (app.py) and the paper-figure generator (make_figures.py)
-so the labels, the "which way is calmer" direction, and the plain-English meanings are
-identical everywhere a human reads them. The goal is that a non-specialist can look at a
-result and immediately know WHAT the marker is and WHICH direction means "calmer".
+scoring.py is the source of truth for what is read as "calmer": exactly ONE directional marker
+per channel — the face's brow/forehead composite and the voice's pitch, both lower = calmer.
+Every other marker is TWO-SIDED (direction None): its change is described, never read as calmer
+or not. Labels match scoring.py's. Neither the app's report nor make_figures.py imports this
+module (both read scoring.py directly); it is kept as a plain-language reference, and
+test_report.py fails if it drifts from scoring.py.
 
-`direction`: +1 means a HIGHER value = more relaxed/calmer; -1 means a LOWER value = calmer.
+`direction`: -1 means a LOWER value is read as calmer (+1 would mean higher); None = two-sided.
 `key`: the field name inside result.json `face{}` / `voice_stress{}` and the export CSV.
 `col`: the column name after join_outcomes.load_emotion_json (face_* for face, va_* for voice).
 """
@@ -17,37 +19,37 @@ MARKERS = [
     # so it mostly reflects AU01 (inner-brow raise). Lower is read as calmer. The smile composite
     # ("smile − tension" / Duchenne) is dropped — at silent rest there is no smile, so it floors
     # near 0 and only adds noise.
-    {"key": "tension_au",  "channel": "face",  "label": "Facial tension (brow)",
+    {"key": "tension_au",  "channel": "face",  "label": "Brow/forehead composite",
      "direction": -1, "unit": "",
      "plain": "exploratory brow/forehead composite (AU occurrence scores, 0–1) — at rest it mostly "
               "reflects the inner-brow raise (AU1); lower is read as a more relaxed face"},
-    # VOICE — openSMILE / eGeMAPS acoustics
-    {"key": "F0_mean_semitone", "channel": "voice", "label": "Voice pitch",
+    # VOICE — openSMILE / eGeMAPS acoustics. Only pitch is directional.
+    {"key": "F0_mean_semitone", "channel": "voice", "label": "Pitch",
      "direction": -1, "unit": " st",
-     "plain": "average pitch — lower pitch often goes with feeling calmer"},
-    {"key": "F0_variability",   "channel": "voice", "label": "Pitch steadiness",
-     "direction": -1, "unit": "",
-     "plain": "how much the pitch jumps around — lower means a steadier voice"},
+     "plain": "average pitch — lower is read as calmer"},
+    {"key": "F0_variability",   "channel": "voice", "label": "Pitch variability",
+     "direction": None, "unit": "",
+     "plain": "how much the pitch moves around — two-sided: a change is described, not read as calmer or not"},
     {"key": "loudness_mean",    "channel": "voice", "label": "Loudness",
-     "direction": -1, "unit": "",
-     "plain": "vocal effort / loudness — lower means less effortful, calmer speech"},
+     "direction": None, "unit": "",
+     "plain": "how loud the speech is — two-sided: a change is described, not read as calmer or not"},
     {"key": "shimmer_dB",       "channel": "voice", "label": "Voice shimmer",
-     "direction": -1, "unit": " dB",
-     "plain": "loudness wobble cycle-to-cycle — lower means a steadier voice"},
+     "direction": None, "unit": " dB",
+     "plain": "loudness wobble from one cycle to the next — two-sided: described, not read as calmer or not"},
     {"key": "HNR_dB",           "channel": "voice", "label": "Voice clarity (HNR)",
-     "direction": +1, "unit": " dB",
-     "plain": "harmonics-to-noise ratio — higher means a clearer voice with less strain"},
+     "direction": None, "unit": " dB",
+     "plain": "harmonics-to-noise ratio — two-sided: described, not read as calmer or not"},
     {"key": "jitter",           "channel": "voice", "label": "Voice jitter",
-     "direction": -1, "unit": "",
-     "plain": "pitch-period wobble — lower means a steadier voice"},
+     "direction": None, "unit": "",
+     "plain": "pitch-period wobble from one cycle to the next — two-sided: described, not read as calmer or not"},
     {"key": "vocal_arousal_index", "channel": "voice", "label": "Overall vocal arousal",
-     "direction": -1, "unit": "",
-     "plain": "a combined index of vocal arousal — lower means calmer-sounding speech"},
+     "direction": None, "unit": "",
+     "plain": "a combined index of pitch, jitter, shimmer and loudness — not scored in v2; "
+              "two-sided: described, not read as calmer or not"},
 ]
 
-# Markers shown by default in the headline readout (the most interpretable few), so a reader
-# isn't flooded. The full set is still available in the detail table / figures.
-HEADLINE_KEYS = ["tension_au", "F0_mean_semitone", "loudness_mean", "HNR_dB"]
+# The headline markers: exactly scoring.py's one-per-channel pair (face, then voice).
+HEADLINE_KEYS = ["tension_au", "F0_mean_semitone"]
 
 _BY_KEY = {m["key"]: m for m in MARKERS}
 
@@ -75,17 +77,10 @@ def result_value(result: dict, key: str):
         return None
 
 
-def calmer_direction_word(key: str) -> str:
-    """'lower' or 'higher' — the direction of this marker that means calmer."""
-    return "higher" if _BY_KEY[key]["direction"] > 0 else "lower"
-
-
-def moved_toward_calm(key: str, pre, post) -> bool | None:
-    """True if post moved in the calmer direction vs pre, False if away, None if unknown."""
-    try:
-        d = (float(post) - float(pre)) * _BY_KEY[key]["direction"]
-    except (TypeError, ValueError):
+def calmer_direction_word(key: str) -> str | None:
+    """'lower' or 'higher' — the direction read as calmer — for a directional (headline) marker;
+    None for a two-sided marker, which has no calmer direction."""
+    d = _BY_KEY[key]["direction"]
+    if d is None:
         return None
-    if abs(float(post) - float(pre)) < 1e-12:
-        return None
-    return d > 0
+    return "higher" if d > 0 else "lower"

@@ -1458,6 +1458,8 @@ def do_analyze(silent_clip, reading_clip, participant, label, state):
             voice_status = "no audio"
         elif not voice_stress or (isinstance(voice_stress, dict) and "error" in voice_stress):
             voice_status = "backend error"
+        elif voice_stress.get("no_voiced_speech") is True:   # muted mic / silence: pitch etc. blank
+            voice_status = "no voiced speech"
         else:
             voice_status = "ok"
 
@@ -1686,21 +1688,15 @@ def _details_md(b, p, s2, open_=False) -> str:
 
 
 def _voice_descriptors_md(s2) -> str:
+    """Values only — before, after, change. No yes/no "beyond noise" column: a descriptor is
+    described, never judged (scoring v2 gives it no noise verdict)."""
     out = ("#### Voice descriptors (two-sided, not counted)\n\n"
-           "| Feature | Before | After | Change | Noise band | Beyond noise? |\n|---|---|---|---|---|---|\n")
+           "| Feature | Before | After | Change |\n|---|---|---|---|\n")
     for d in s2["descriptors"]:
         if d["channel"] != "voice":
             continue
-        band = "—" if d["band"] is None else f"±{_plain_fmt(d['fmt']).format(d['band'])}{d['unit']}"
-        if d["band"] is None:
-            beyond = "no noise band"
-        elif d["beyond_noise"] is None:
-            beyond = "not assessed"
-        else:
-            beyond = "yes" if d["beyond_noise"] else "no"
         out += (f"| {d['label']} | {_fmt_value(d['pre'], d['fmt'], d['unit'])} | "
-                f"{_fmt_value(d['post'], d['fmt'], d['unit'])} | {_fmt_change(d['delta'], d['fmt'], d['unit'])} | "
-                f"{band} | {beyond} |\n")
+                f"{_fmt_value(d['post'], d['fmt'], d['unit'])} | {_fmt_change(d['delta'], d['fmt'], d['unit'])} |\n")
     return out + "\nTwo-sided: a change in either direction is only described, never read as calmer or not.\n\n"
 
 
