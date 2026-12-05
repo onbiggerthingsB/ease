@@ -19,6 +19,12 @@ any Python 3.11; the one REAL measurement shells out to the main venv (.venv) as
     last digit at 4 decimals sits exactly on the 1e-4 band → inside it (gate._same and
     golden_check._same, the latter run in the main venv); 0.0032 vs 0.0030 → still outside.
     inf matches only the same inf, never a number.
+  • the second pitch tracker's values (voice.swiftf0_*, SwiftF0 on ONNX Runtime, 2026-12): across
+    machines (compare_reference, compare_brow_reference, golden_check's cross-machine check) they get
+    an absolute floor of 0.05 on top of the band (ONNX Runtime picks CPU kernels by processor), the
+    same constant in gate.py and golden_check.py; every other key keeps its band exactly; on the same
+    laptop (compare, the update gate) and on the same machine in golden_check they stay strict; a
+    swiftf0 key missing at first install is missing like any other value.
   • gate.fingerprint: 8 upper-case hex chars, key-order independent, moves when a value changes
     in the 6th significant digit, pinned to sha256("k=<.6g>\\n…") with NaN as "nan".
   • gate.measure (scripted runner, path with spaces + non-ASCII): runs exactly
@@ -85,10 +91,20 @@ CROSS_ABS, CROSS_REL = 1e-4, 0.01  # golden_check's ABS_CROSS / REL_CROSS — mu
 # golden_check._same on the 4-decimal float boundary, in the main venv (golden_check imports app)
 GOLDEN_SAME_PROBE = (
     "import golden_check as g\n"
-    "print(g._same(0.0032, 0.0031, 1e-4), g._same(0.0031, 0.0032, 1e-4), g._same(0.0032, 0.0030, 1e-4),\n"
+    "a = (g._same(0.0032, 0.0031, 1e-4), g._same(0.0031, 0.0032, 1e-4), g._same(0.0032, 0.0030, 1e-4),\n"
     "      g._same(float('inf'), float('inf'), 0.0), g._same(float('inf'), 1.0, 1e-4),\n"
     "      g._same(float('nan'), float('nan'), 0.0), (g.ABS_CROSS, g.REL_CROSS) == (1e-4, 0.01),\n"
     "      (g.ABS_FLOOR, g.REL_SAME) == (1e-9, 1e-7), (g.ABS_CROSS_VARIED, g.REL_CROSS_VARIED) == (2e-3, 0.05))\n"
+    # the SwiftF0 floor: same constant as the gate; cross-machine only; every other key's band unchanged
+    "x, c, cv = (1e-4, 0.01), 'voice.swiftf0_opensmile_median_gap_st', (2e-3, 0.05)\n"
+    "print(*a, (g.ABS_SWIFTF0, g.SWIFTF0_KEY_PREFIX) == (0.05, 'voice.swiftf0_'),\n"
+    "      g._tolerance(c, 0.02, 0.0, False, x) == 0.05, g._tolerance(c, 30.0, 0.0, False, x) == 0.3,\n"
+    "      g._tolerance(c, 0.02, 0.0, False, cv) == 0.05,\n"
+    "      g._tolerance(c, 0.0, 0.0, True, x) == 1e-9, g._tolerance(c, 30.0, 1e-6, True, x) == 3e-6,\n"
+    "      g._tolerance('voice.F0_median_semitone', 0.005, 0.0, False, x) == 1e-4,\n"
+    "      g._tolerance('voice.F0_median_semitone', 30.0, 0.0, False, x) == 0.3,\n"
+    "      g._tolerance('face.AU04', 0.01, 0.0, False, cv) == 2e-3,\n"
+    "      g._tolerance('face.AU04', 0.01, 1e-12, True, x) == 1e-9)\n"
 )
 BROW_ABS, BROW_REL = 2e-3, 0.05    # golden_check's ABS_CROSS_VARIED / REL_CROSS_VARIED (checked above)
 
@@ -296,6 +312,45 @@ def gate_unit_checks(G) -> None:
               G.compare_brow_reference({"a": 1.5e-3}, {"a": 0.0}).ok
               and not G.compare_brow_reference({"a": 3e-3}, {"a": 0.0}).ok)
     section("brow clip", _brow)
+
+    # ── the second pitch tracker (SwiftF0): its own absolute floor across machines only ──
+    def _swiftf0():
+        P, F = G.BROW_PREFIX, G.SWIFTF0_ABS_TOL
+        check("gate: SwiftF0 keys are voice.swiftf0_*, cross-machine absolute floor 0.05",
+              (G.SWIFTF0_KEY_PREFIX, F) == ("voice.swiftf0_", 0.05))
+        gap, med, vs = ("voice.swiftf0_opensmile_median_gap_st", "voice.swiftf0_median_semitone",
+                        "voice.swiftf0_voiced_s")
+        ref = dict(base, **{gap: 0.02, med: 34.35, vs: 10.0})
+        moved = dict(ref, **{gap: 0.06, med: 34.39, vs: 10.032})         # 0.04 st, 0.04 st, 2 frames
+        r = G.compare_reference(moved, {"provenance": {}, "values": ref, "jitter": {}})
+        check("compare_reference: SwiftF0 values 0.04 off (gap 0.02 → 0.06) → ok (absolute floor 0.05)",
+              r.ok and r.changed == [])
+        r = G.compare_reference(dict(ref, **{gap: 0.08}), ref)
+        check("compare_reference: the SwiftF0 gap 0.06 off → changed (outside the floor)",
+              (not r.ok) and r.changed == [gap])
+        r = G.compare_reference(dict(ref, **{med: 34.35 * 1.02}), ref)
+        check("compare_reference: SwiftF0 median 2 % off → changed (the 1 % band still applies above the floor)",
+              (not r.ok) and r.changed == [med])
+        tiny = {"voice.F0_median_semitone": 0.02, "voice.swiftf0_x": 0.02}
+        r = G.compare_reference({"voice.F0_median_semitone": 0.06, "voice.swiftf0_x": 0.06}, tiny)
+        check("compare_reference: the same 0.04 on a non-SwiftF0 key → changed (its band is not loosened)",
+              r.changed == ["voice.F0_median_semitone"])
+        r = G.compare_reference({k: v for k, v in ref.items() if k != gap}, ref)
+        check("compare_reference: a SwiftF0 value not produced on the laptop → missing (not ok)",
+              (not r.ok) and r.missing == [gap])
+        r = G.compare_brow_reference({gap: 0.06, "face.AU04": 0.0050}, {gap: 0.02, "face.AU04": 0.0050})
+        r2 = G.compare_brow_reference({gap: 0.02, "face.AU04": 0.0090}, {gap: 0.02, "face.AU04": 0.0050})
+        check("compare_brow_reference: SwiftF0 0.04 off → ok; AU04 0.004 off → still outside its 2e-3 floor",
+              r.ok and (not r2.ok) and r2.changed == ["face.AU04"])
+        old = G.combine(ref, {gap: 0.02})
+        r = G.compare(old, G.combine(dict(ref, **{gap: 0.02 + 1e-6}), {gap: 0.02}), set())
+        r2 = G.compare(old, G.combine(ref, {gap: 0.02 + 1e-6}), set())
+        check("compare (update, same laptop): a SwiftF0 value +1e-6 → changed, on either clip (strict)",
+              r.changed == [gap] and r2.changed == [P + gap])
+        r = G.compare(base, ref, set())
+        check("compare (update): SwiftF0 values only on the new side → new, still ok",
+              r.ok and r.new == sorted([gap, med, vs]))
+    section("swiftf0", _swiftf0)
 
     # ── fingerprint ──
     def _fingerprint():
@@ -560,6 +615,9 @@ def fixture_checks(G) -> None:
               got[3:6] == ["True", "False", "True"])
         check("golden_check: tolerances unchanged (1e-4 / 1 %, 1e-9 / 1e-7, varied 2e-3 / 5 %)",
               got[6:9] == ["True", "True", "True"])
+        check(f"golden_check: SwiftF0 floor 0.05 across machines only (same constant as the gate), every "
+              f"other key's tolerance unchanged ({got[9:]})",
+              got[9:] == ["True"] * 10 and G is not None and G.SWIFTF0_ABS_TOL == 0.05)
     section("golden_check._same", _golden_same)
 
 

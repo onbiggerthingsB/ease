@@ -48,10 +48,16 @@ DUR = 4.0
 PRE_EXISTING_KEYS = list(STRESS_FEATURES) + [
     "vocal_arousal_index", "file", "duration_s", "sample_rate_hz", "egemaps_sr_hz"]
 NEW_KEYS = list(F0_PERCENTILE_FEATURES) + ["egemaps_feature_set", "egemaps", "voiced_s", "no_voiced_speech"]
+# the second pitch tracker (SwiftF0, 2026-12): appended after every earlier key (test_swiftf0.py)
+NEW_KEYS += ["swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st", "swiftf0_voiced_s",
+             "swiftf0_opensmile_median_gap_st", "swiftf0_error"]
 # Values eGeMAPS computes over voiced frames only (+ the arousal index built from them): with no
 # voiced frame openSMILE reports 0.0 for each, which is not a measurement → blanked (NaN).
 VOICED_ONLY = ["F0_mean_semitone", "F0_variability", "jitter", "shimmer_dB", "HNR_dB", "alpha_ratio",
-               "hammarberg_index", "vocal_arousal_index", *F0_PERCENTILE_FEATURES]
+               "hammarberg_index", "vocal_arousal_index", *F0_PERCENTILE_FEATURES,
+               # SwiftF0's pitch values (2026-12); its voiced time is a measurement (0.0) even then
+               "swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st",
+               "swiftf0_opensmile_median_gap_st"]
 
 
 def _sanitized(res):

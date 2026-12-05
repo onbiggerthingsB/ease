@@ -37,6 +37,13 @@ analysis, so analyze_audio also returns all 88 functionals as `egemaps`
 are computed from the SAME openSMILE row as the stress subset and never feed it,
 so every pre-existing value is unchanged.
 
+SECOND PITCH TRACKER (added 2026-12, exploratory): after every openSMILE value is final,
+analyze_audio runs SwiftF0 (swiftf0_pitch.py, MIT, ONNX) in its own subprocess on the same file and
+appends swiftf0_median_semitone, swiftf0_mean_semitone, swiftf0_p20_p80_range_st, swiftf0_voiced_s,
+swiftf0_opensmile_median_gap_st (SwiftF0 median minus F0_median_semitone) and swiftf0_error (None,
+or a short reason when it could not run; then the values are None). A second opinion on pitch, e.g.
+against an octave error: no openSMILE value depends on it and no verdict reads it.
+
 NO VOICED SPEECH (a muted microphone, silence): analyze_audio also returns `voiced_s`
 (seconds of voiced speech) and `no_voiced_speech`. When openSMILE finds no voiced speech
 at all it reports 0.0 for pitch, jitter, shimmer and HNR — not a measurement — so those
@@ -55,7 +62,11 @@ Py-Feat per-participant, per-timepoint outputs later.
 """
 
 import argparse
+import json
+import math
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -101,9 +112,23 @@ EGEMAPS_FEATURE_SET = "eGeMAPSv02 Functionals"
 # `egemaps` vector stay as measured. Any clip with voiced speech is untouched.
 VOICED_RATE_COL = "VoicedSegmentsPerSec"
 VOICED_LEN_COL = "MeanVoicedSegmentLengthSec"
+
+# Second pitch tracker (SwiftF0, added 2026-12; exploratory, never scored): see swiftf0_pitch.py.
+# Its values come after every other key; the pitch ones blank with openSMILE's on a clip with no
+# voiced speech (VOICED_ONLY_KEYS), its voiced time stays as measured (like voiced_s).
+SWIFTF0_KEYS = ("swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st",
+                "swiftf0_voiced_s", "swiftf0_opensmile_median_gap_st")
+SWIFTF0_PITCH_KEYS = ("swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st",
+                      "swiftf0_opensmile_median_gap_st")
+SWIFTF0_WORKER = HERE / "swiftf0_pitch.py"
+# A minute of speech takes about a second (3 min: ~1.5 s, model load included). Far inside the app's
+# voice-bridge timeout (app.OUTCOMES_BRIDGE_TIMEOUT_S, 300 s; test_swiftf0 checks 4x), so a hang here
+# is cut off with swiftf0_error "TimeoutExpired" and can never cost the openSMILE values.
+SWIFTF0_TIMEOUT_S = 60
+
 VOICED_ONLY_KEYS = ("F0_mean_semitone", "F0_variability", "jitter", "shimmer_dB", "HNR_dB",
                     "alpha_ratio", "hammarberg_index", "vocal_arousal_index",
-                    *F0_PERCENTILE_FEATURES)
+                    *F0_PERCENTILE_FEATURES, *SWIFTF0_PITCH_KEYS)
 
 
 # eGeMAPS features are sample-rate dependent (the SAME voice scores very differently at
@@ -202,6 +227,55 @@ def has_voiced_speech(full: pd.Series, voiced_s: float) -> bool:
     return bool(rate > 0 and seg > 0 and not (np.isfinite(voiced_s) and voiced_s <= 0))
 
 
+def _finite(v):
+    """A finite plain float, or None (None / NaN / inf / non-numeric / bool)."""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def swiftf0_features(path: str, opensmile_median=None) -> dict:
+    """The second pitch tracker's values for one file (SWIFTF0_KEYS + swiftf0_error), from
+    swiftf0_pitch.py run as its OWN subprocess with this interpreter, so nothing it does can reach
+    an openSMILE value. swiftf0_opensmile_median_gap_st = SwiftF0's median minus `opensmile_median`
+    (openSMILE's F0_median_semitone), in semitones. Never raises: a missing package, an exception,
+    a crash or a timeout leaves every value None and swiftf0_error a short reason with no path
+    ("swift_f0 not installed", "RuntimeError", "exit -6", "TimeoutExpired", ...)."""
+    out = dict.fromkeys(SWIFTF0_KEYS)
+    out["swiftf0_error"] = None
+    try:
+        with tempfile.TemporaryDirectory(prefix="ease-swiftf0-") as td:
+            js = Path(td) / "swiftf0.json"
+            r = subprocess.run([sys.executable, str(SWIFTF0_WORKER), "--audio", str(path), "--out", str(js)],
+                               capture_output=True, timeout=SWIFTF0_TIMEOUT_S)
+            if r.returncode != 0:
+                out["swiftf0_error"] = f"exit {r.returncode}"
+                return out
+            res = json.loads(js.read_text(encoding="utf-8"))
+    except subprocess.TimeoutExpired:
+        out["swiftf0_error"] = "TimeoutExpired"
+        return out
+    except Exception as e:  # noqa: BLE001 — no result file / unreadable output
+        out["swiftf0_error"] = type(e).__name__
+        return out
+    if not isinstance(res, dict):
+        out["swiftf0_error"] = "no result"
+        return out
+    if res.get("error"):
+        out["swiftf0_error"] = str(res["error"])[:80]
+        return out
+    for k in SWIFTF0_KEYS[:-1]:
+        out[k] = _finite(res.get(k))
+    median, ref = out["swiftf0_median_semitone"], _finite(opensmile_median)
+    if median is not None and ref is not None:
+        out["swiftf0_opensmile_median_gap_st"] = median - ref
+    return out
+
+
 def analyze_audio(path: str, smile: opensmile.Smile | None = None) -> dict:
     full = extract_egemaps(path, smile)
     res = stress_subset(full)
@@ -233,6 +307,10 @@ def analyze_audio(path: str, smile: opensmile.Smile | None = None) -> dict:
     # however short, keeps every value exactly as before.
     res["voiced_s"] = voiced_seconds(full, res["duration_s"])
     res["no_voiced_speech"] = not has_voiced_speech(full, res["voiced_s"])
+    # ADDITIVE (after every key above, 2026-12): the second pitch tracker, SwiftF0, run in its own
+    # subprocess on the same file AFTER every openSMILE value above is final. Nothing above reads it;
+    # on any SwiftF0 failure its keys are None with a short swiftf0_error (swiftf0_features).
+    res.update(swiftf0_features(path, res["F0_median_semitone"]))
     if res["no_voiced_speech"]:
         for key in VOICED_ONLY_KEYS:
             res[key] = float("nan")
@@ -275,6 +353,12 @@ def _print_timepoint(name: str, res: dict) -> None:
         print(f"  {label:24s} {res[label]:.4f}")
     print(f"  {'VOCAL AROUSAL INDEX':24s} {res['vocal_arousal_index']:+.4f}")
     print(f"  {'voiced speech (s)':24s} {res['voiced_s']:.2f}")
+    sw, gap = _finite(res.get("swiftf0_median_semitone")), _finite(res.get("swiftf0_opensmile_median_gap_st"))
+    if res.get("swiftf0_error"):
+        print(f"  {'SwiftF0 (2nd tracker)':24s} could not run ({res['swiftf0_error']})")
+    elif sw is not None:
+        print(f"  {'SwiftF0 median (2nd)':24s} {sw:.4f}  (gap to openSMILE median "
+              f"{'n/a' if gap is None else format(gap, '+.2f')} st; exploratory, not scored)")
     if res["no_voiced_speech"]:
         print("  NO VOICED SPEECH FOUND — check the microphone. Pitch and voice-quality values are")
         print("  left blank (nan): there is no voice in this clip to measure.")
@@ -324,8 +408,9 @@ def main():
     # names / dates). It stays in the stdout summary above for the operator's reference only.
     df = df.drop(columns=["file"], errors="ignore")
     lead = [c for c in ["participant", "timepoint", "duration_s"] if c in df.columns]
-    # added 2026-12: appended LAST, so every earlier column keeps its position
-    added = [c for c in ("voiced_s", "no_voiced_speech") if c in df.columns]
+    # added 2026-12: appended LAST, so every earlier column keeps its position (the SwiftF0 columns
+    # after voiced_s / no_voiced_speech)
+    added = [c for c in ("voiced_s", "no_voiced_speech", *SWIFTF0_KEYS, "swiftf0_error") if c in df.columns]
     df = df[lead + [c for c in df.columns if c not in lead and c not in added] + added]
     df.to_csv(args.csv, index=False, encoding="utf-8")
     print(f"\nSaved → {args.csv}")

@@ -25,3 +25,7 @@ neurokit2==0.2.12
 mediapipe==0.10.35
 opensmile==2.6.0
 soundfile==0.13.1
+# Second pitch tracker (2026-12, exploratory, never scored): swiftf0_pitch.py, run by voice_features.
+# MIT licence; pulls in onnxruntime (MIT) + protobuf (BSD-3). requirements-outcomes.lock pins
+# onnxruntime 1.32.0, the same build on Windows x86_64 and macOS 14+ arm64.
+swift-f0==0.3.0

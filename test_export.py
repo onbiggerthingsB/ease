@@ -35,6 +35,9 @@ V2_EXPORT_COLS = ["scoring_version", "face_v2_verdict", "voice_v2_verdict", "v2_
 # 2026-12 audit fixes: the recording-quality values behind the new checks — appended after v2.
 QC_VALUE_EXPORT_COLS = ["face_duration_s", "face_box_edge_frac", "face_box_off_frame_frac",
                         "mp_frame_errors", "voiced_s", "no_voiced_speech"]
+# 2026-12: the second pitch tracker (SwiftF0, exploratory) — appended after the QC values (test_swiftf0_app.py).
+SWIFTF0_EXPORT_COLS = ["swiftf0_median_semitone", "swiftf0_mean_semitone", "swiftf0_p20_p80_range_st",
+                       "swiftf0_voiced_s", "swiftf0_opensmile_median_gap_st", "swiftf0_error"]
 
 
 def _entry(pid, fs, f0, dur):
@@ -239,10 +242,12 @@ def main() -> int:
     # ── 2026-10 additions: APPENDED after every old column, never reordered ───────────
     checks.append(("old columns unchanged, same order, at the front",
                    app.EXPORT_COLS[:len(OLD_EXPORT_COLS)] == OLD_EXPORT_COLS))
-    checks.append(("new columns appended at the end, in order (2026-10 QC, MediaPipe, v2, then 2026-12 QC values)",
-                   app.EXPORT_COLS[len(OLD_EXPORT_COLS):] == ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS + QC_VALUE_EXPORT_COLS))
+    checks.append(("new columns appended at the end, in order (2026-10 QC, MediaPipe, v2, 2026-12 QC values, SwiftF0)",
+                   app.EXPORT_COLS[len(OLD_EXPORT_COLS):] == ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS
+                   + QC_VALUE_EXPORT_COLS + SWIFTF0_EXPORT_COLS))
     checks.append(("CSV header == old whitelist + appended columns",
-                   list(header) == OLD_EXPORT_COLS + ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS + QC_VALUE_EXPORT_COLS))
+                   list(header) == OLD_EXPORT_COLS + ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS
+                   + QC_VALUE_EXPORT_COLS + SWIFTF0_EXPORT_COLS))
     # ── 2026-12 QC values: recorded values exported, old runs blank, muted run = no voicing ──
     e_new_b, e_new_p = _entry_v2("QC1"), _entry_v2("QC1")
     e_new_b["face"].update({"duration_s": 20.0, "face_box_edge_frac": 0.1, "face_box_off_frame_frac": 0.0,

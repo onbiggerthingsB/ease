@@ -164,6 +164,11 @@
     "voice.loudness_variability": 0.0,
     "voice.sample_rate_hz": 0.0,
     "voice.shimmer_dB": 0.0,
+    "voice.swiftf0_mean_semitone": 0.0,
+    "voice.swiftf0_median_semitone": 0.0,
+    "voice.swiftf0_opensmile_median_gap_st": 0.0,
+    "voice.swiftf0_p20_p80_range_st": 0.0,
+    "voice.swiftf0_voiced_s": 0.0,
     "voice.vocal_arousal_index": 0.0,
     "voice.voiced_s": 0.0,
     "voice.voiced_segments_per_sec": 0.0
@@ -341,6 +346,11 @@
     "voice.loudness_variability": 0.8487312197685242,
     "voice.sample_rate_hz": 16000.0,
     "voice.shimmer_dB": 0.9034478068351746,
+    "voice.swiftf0_mean_semitone": 28.280981942720377,
+    "voice.swiftf0_median_semitone": 28.12109337942606,
+    "voice.swiftf0_opensmile_median_gap_st": -0.008718861174525472,
+    "voice.swiftf0_p20_p80_range_st": 1.8366227395788606,
+    "voice.swiftf0_voiced_s": 2.848,
     "voice.vocal_arousal_index": -0.6121481386944652,
     "voice.voiced_s": 3.075764800924414,
     "voice.voiced_segments_per_sec": 2.857142925262451
