@@ -9,7 +9,9 @@ rotations; yaw sign matches the nose-tip offset; the transformation matrix agree
 fit of the model's own canonical mesh); in-plane tilt and mirroring behave; a plain grey frame
 → None; a NaN from the model → None; the input frame is never modified; runs bit-identical;
 summarize() key set, rounding and empty/None handling; BrowCollector fail-soft with the FIXED
-key set and no path leak; analyze_video / --video on a clip samples exactly face_bridge's
+key set and no path leak; one frame that raises is counted (mp_frame_errors) without an
+mp_error, which is kept for a real failure (no model, or every frame raised); analyze_video /
+--video on a clip samples exactly face_bridge's
 frames (its own _skip_frames) and writes strict JSON.
 
 Run:  .venv-face/bin/python test_face_geometry.py
@@ -347,6 +349,28 @@ def main() -> int:
     col.close()
     cs = col.summary()  # after close()
     check("BrowCollector (summary after close) == summarize on the same frames", cs == fg.summarize([m, None], 2))
+    # one frame that raises (a float frame → frame_metrics' ValueError) among good ones: NOT a failure
+    col = fg.BrowCollector()
+    col.add(img, i=0)
+    col.add(img.astype(np.float32), i=5)
+    col.add(grey, i=10)
+    col.close()
+    ps = col.summary()
+    check("one frame that raises → no mp_error (the other frames' values stand), mp_frame_errors = 1",
+          "mp_error" not in ps and ps.get("mp_frame_errors") == 1
+          and {k: v for k, v in ps.items() if k != "mp_frame_errors"} == fg.summarize([m, None, None], 3))
+    check("  … that frame's record is a no-face record",
+          [r["i"] for r in col.frame_records()] == [0, 5, 10]
+          and all(v is None for k, v in col.frame_records()[1].items() if k != "i"))
+    # every frame raises: nothing could be read — a genuine failure, mp_error kept as before
+    col = fg.BrowCollector()
+    for k in range(3):
+        col.add(img.astype(np.float32), i=k)
+    col.close()
+    fs = col.summary()
+    check("every frame raises → mp_error = the exception type (as before) + mp_frame_errors = 3, no values",
+          fs.get("mp_error") == "ValueError" and fs.get("mp_frame_errors") == 3
+          and fs["mp_n_frames"] == 0 and fs["mp_brow_down"] is None)
     col = fg.BrowCollector()
     col.add(img, i=0)
     col.add(grey, i=7)

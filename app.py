@@ -396,7 +396,8 @@ def _analyze_face_pyfeat(video_path) -> dict | None:
 def run_face_geometry(video_path) -> tuple[dict, list]:
     """MediaPipe brow geometry in its OWN .venv-face subprocess (face_geometry.py --video), on
     exactly the frames face_bridge samples. Returns (summary, per-frame records): summary has
-    the FIXED MP_SUMMARY_KEYS (+ "mp_error" on any problem), records are [{"i", mp_*…}].
+    the FIXED MP_SUMMARY_KEYS (+ "mp_error" when it failed; + "mp_frame_errors", the number of
+    frames it could not read, next to the other frames' values), records are [{"i", mp_*…}].
 
     Never raises. Any failure — no .venv-face, a native crash (non-zero exit / signal), a
     timeout, unreadable output — gives every mp_* key None plus mp_error, a short reason with
@@ -420,6 +421,9 @@ def run_face_geometry(video_path) -> tuple[dict, list]:
         clean = {k: _mp_value(summary.get(k)) for k in MP_SUMMARY_KEYS}
         if summary.get("mp_error"):
             clean["mp_error"] = str(summary["mp_error"])[:80]
+        n_unread = _mp_value(summary.get("mp_frame_errors"))
+        if isinstance(n_unread, (int, float)) and n_unread > 0:
+            clean["mp_frame_errors"] = int(n_unread)
         frames = [{"i": int(f["i"]), **{k: _mp_value(f.get(k)) for k in MP_FRAME_KEYS}}
                   for f in (res.get("mp_frames") or []) if isinstance(f, dict) and "i" in f]
         return clean, frames
@@ -782,7 +786,7 @@ def _convergence_signals(b, p):
     pf = rpf if rpf else {}
     face_ok = bool(bf) and bool(pf)
     fmiss = "" if face_ok else _channel_missing_note("face", b, p)
-    add("Facial tension (brow)", "EXPLORATORY", "tension", -1,
+    add("Brow/forehead composite", "EXPLORATORY", "tension", -1,
         bf.get("tension_au"), pf.get("tension_au"), "", "{:+.3f}", 0.05,
         available=face_ok, note=fmiss)
 
@@ -842,10 +846,25 @@ def fmt_voice_stress(v) -> str:
 # ─────────────────────────── handlers ───────────────────────────
 
 
+def _mp_failed(face) -> bool:
+    """MediaPipe could not run: an mp_error and no values (no frame with a face). Older runs also
+    set mp_error for ONE frame that raised, next to real values — that is not a failure."""
+    return bool(face.get("mp_error")) and not (_num(face.get("mp_n_frames")) or 0) > 0
+
+
+def _mp_unread(face):
+    """Frames MediaPipe could not read in a pass that did run: the count (mp_frame_errors), "some"
+    for an older run with mp_error next to real values (no count was kept), else None."""
+    n = _num(face.get("mp_frame_errors"))
+    if n:
+        return int(n)
+    return "some" if face.get("mp_error") and not _mp_failed(face) else None
+
+
 def fmt_face_row(face):
     """One-line face summary for a card: the brow/forehead composite and its three AUs
     (uncalibrated 0–1 occurrence scores, not intensities), plus whether the exploratory
-    MediaPipe brow geometry ran."""
+    MediaPipe brow geometry ran (and how many frames it could not read, if any)."""
     if face is None:
         return "—"
 
@@ -856,10 +875,13 @@ def fmt_face_row(face):
     line = (f"brow/forehead composite {f('tension_au', '.3f')} "
             f"(AU01 {f('AU01', '.3f')} · AU04 {f('AU04', '.3f')} · AU09 {f('AU09', '.3f')}; "
             f"uncalibrated 0–1 occurrence scores)")
-    if face.get("mp_error"):
+    if _mp_failed(face):
         line += f" · brow geometry (MediaPipe) could not run ({face['mp_error']}); face values unaffected"
     elif _num(face.get("mp_n_frames")) is not None:
         line += f" · brow geometry: face found in {int(face['mp_n_frames'])} of {int(face.get('mp_n_sampled') or 0)} frames"
+        unread = _mp_unread(face)
+        if unread is not None:
+            line += f" ({unread} frame{'' if unread == 1 else 's'} could not be read)"
     return line
 
 
@@ -1728,8 +1750,17 @@ def _mp_md(b, p) -> str:
         return head + "Not recorded for these captures (they predate the brow-geometry update).\n\n"
     out = head
     for when, f in (("before", fb), ("after", fp)):
-        if f.get("mp_error"):
+        unread, of = _mp_unread(f), _num(f.get("mp_n_sampled"))
+        if _mp_failed(f):
             out += f"MediaPipe could not run {when} ({f['mp_error']}); the OpenFace values are unaffected.\n\n"
+        elif unread == "some":
+            out += (f"MediaPipe could not read some frames {when} ({f['mp_error']}); the values below come "
+                    f"from the frames it could read.\n\n")
+        elif unread is not None:
+            frames = (f"{unread} of the {int(of)} sampled frames" if of
+                      else f"{unread} sampled frame{'' if unread == 1 else 's'}")
+            out += (f"MediaPipe could not read {frames} {when}; the values below come from the frames "
+                    f"it could read.\n\n")
     out += "| Measure | Before | After | Change |\n|---|---|---|---|\n"
     for key, name, fmt in _MP_ROWS:
         a, c = _num(fb.get(key)), _num(fp.get(key))

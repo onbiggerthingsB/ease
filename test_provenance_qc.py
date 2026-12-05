@@ -279,7 +279,7 @@ def main() -> int:
     checks.append(("note listed with the v1 comparison table", "brow AUs at floor" in v1 and "v1 QC notes" in v1))
     rows = {line.split("|")[1].strip(): line for line in v1.splitlines() if line.startswith("| ")}
     checks.append(("⚠ on the v1 face row, not on the voice rows",
-                   "⚠" in rows["Facial tension (brow)"] and "⚠" not in rows["F0 mean"]))
+                   "⚠" in rows["Brow/forehead composite"] and "⚠" not in rows["F0 mean"]))
 
     # ── the notes never move a status / band / direction / the tally ─────────────────
     heavy_b = _entry(_face(n=24, n_sampled=25, au04=0.001, au09=0.001, tension=0.30), _voice(f0=30.0, sr=44100))
@@ -310,8 +310,10 @@ def main() -> int:
     checks.append(("v1 tally line identical with and without the notes",
                    tally.findall(md_on) == tally.findall(md_off) and len(tally.findall(md_on)) == 1))
     table = re.compile(r"^\| (Brow/forehead composite|Pitch) \|.*$", re.M)
+    # the main table only: the v1 comparison's face row now carries the same name (and its ⚠)
+    main_on, main_off = md_on[:md_on.index("<details")], md_off[:md_off.index("<details")]
     checks.append(("v2 headline + verdict rows identical with and without the notes",
-                   table.findall(md_on) == table.findall(md_off) and len(table.findall(md_on)) == 2
+                   table.findall(main_on) == table.findall(main_off) and len(table.findall(main_on)) == 2
                    and md_on[md_on.index("**Face:**"):md_on.index("| Marker |")]
                    == md_off[md_off.index("**Face:**"):md_off.index("| Marker |")]))
     checks.append(("report with notes == report without, plus only the note lines and ⚠ markers",

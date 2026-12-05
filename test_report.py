@@ -129,10 +129,12 @@ def main() -> int:
                    "toward relaxation" not in md and "objective channels" not in md))
     v1_rows = _rows(v1, "| v1 row | Change | v1's old label | Read in v2 as |")
     two_sided = ("F0 variability", "Loudness", "Shimmer", "HNR")
-    checks.append(("v1 table: v1's signed change + its old label + how v2 reads the row",
-                   list(v1_rows) == ["F0 mean", *two_sided, "Facial tension (brow)"]
+    checks.append(("v1 table: v1's signed change + its old label + how v2 reads the row "
+                   "(the face row named like scoring's marker: 'Brow/forehead composite')",
+                   list(v1_rows) == ["F0 mean", *two_sided, "Brow/forehead composite"]
                    and "| -1.00 st | toward | Pitch: toward calmer |" in v1_rows["F0 mean"]
-                   and "| toward | Brow/forehead composite: toward calmer |" in v1_rows["Facial tension (brow)"]))
+                   and "| toward | Brow/forehead composite: toward calmer |" in v1_rows["Brow/forehead composite"]
+                   and "Facial tension" not in md))
     checks.append(("v1 table: the four two-sided descriptors are not read as calmer in v2",
                    all(v1_rows[r].rstrip(" |").endswith("two-sided descriptor — not read as calmer or not")
                        for r in two_sided)))
@@ -205,6 +207,62 @@ def main() -> int:
     checks.append(("face at floor: table 'at floor (heuristic)', reason in the details",
                    _rows(md_f, "| Marker |")["Brow/forehead composite"].rstrip(" |").endswith("at floor (heuristic)")
                    and "**Face — at floor (heuristic):** brow/forehead composite is below 0.02" in md_f))
+
+    # ── face QC from the silent clip (length, face at the picture's edge) reaches the banner ──
+    st_fq = _state(f0_b=30.0, f0_p=29.0, dur=60.0)
+    st_fq["baseline"]["face"].update(duration_s=12.0, face_box_edge_frac=0.0)
+    st_fq["post"]["face"].update(duration_s=20.0, face_box_edge_frac=0.1)
+    md_fq, _ = app.report(st_fq)
+    banner_fq = md_fq[:md_fq.index("**Face:**")]
+    checks.append(("banner: a 12 s silent clip → Face not scored; face at the edge in 10% → read with care",
+                   "**Face — not scored:** Silent clip too short before (12 s, need at least 15 s)." in banner_fq
+                   and "**Face — read with care:** Face partly outside the picture in 10% of frames after" in banner_fq
+                   and _rows(md_fq, "| Marker |")["Brow/forehead composite"].rstrip(" |").endswith("not evaluable")))
+
+    # ── MediaPipe card + report: "could not run" only when MediaPipe produced no values ──
+    def _mp(n=18, of=20, **extra):
+        vals = {"mp_brow_down": 0.1, "mp_brow_inner_up": 0.2, "mp_inner_brow_dist_iod": 0.45,
+                "mp_brow_eye_dist_iod": 0.26, "mp_eye_open": 0.8, "mp_head_yaw": -7.0,
+                "mp_head_pitch": 3.0, "mp_head_roll": 2.0}
+        out = {k: (v if n else None) for k, v in vals.items()}
+        return {**out, "mp_n_frames": n, "mp_n_sampled": of, "mp_detect_rate": n / of, **extra}
+
+    face0 = _state()["baseline"]["face"]
+    row_part = app.fmt_face_row(dict(face0, **_mp(mp_frame_errors=2)))
+    checks.append(("card: 2 frames MediaPipe could not read, values exist → found in 18 of 20 frames + a short note, "
+                   "never 'could not run'",
+                   "could not run" not in row_part and "face found in 18 of 20 frames" in row_part
+                   and "2 frames could not be read" in row_part))
+    row_one = app.fmt_face_row(dict(face0, **_mp(mp_frame_errors=1)))
+    checks.append(("card: 1 frame → '1 frame could not be read' (singular)", "(1 frame could not be read)" in row_one))
+    row_old = app.fmt_face_row(dict(face0, **_mp(mp_error="ValueError")))
+    checks.append(("card, older run (mp_error next to real values) → values shown, 'some frames could not be read'",
+                   "could not run" not in row_old and "face found in 18 of 20 frames" in row_old
+                   and "some frames could not be read" in row_old))
+    row_fatal = app.fmt_face_row(dict(face0, **{k: None for k in app.MP_SUMMARY_KEYS}, mp_error="exit -6"))
+    row_all = app.fmt_face_row(dict(face0, **_mp(n=0, mp_frame_errors=20, mp_error="ValueError")))
+    checks.append(("card: a real failure (no values: crash, or every frame unreadable) → 'could not run'",
+                   "brow geometry (MediaPipe) could not run (exit -6)" in row_fatal
+                   and "brow geometry (MediaPipe) could not run (ValueError)" in row_all))
+    row_clean = app.fmt_face_row(dict(face0, **_mp()))
+    checks.append(("card: a clean MediaPipe pass → no note", "face found in 18 of 20 frames" in row_clean
+                   and "could not" not in row_clean))
+    st_mp = _state(f0_b=30.0, f0_p=29.0, dur=60.0)
+    st_mp["baseline"]["face"].update(_mp(mp_frame_errors=2))
+    st_mp["post"]["face"].update({k: None for k in app.MP_SUMMARY_KEYS}, mp_error="exit -6")
+    md_mp, _ = app.report(st_mp, True)
+    sec = md_mp[md_mp.index("#### Brow geometry — MediaPipe"):md_mp.index("#### Quality checks")]
+    checks.append(("report: 'could not run' only for the side with no values; the other side's unread frames noted",
+                   "could not run before" not in sec and "MediaPipe could not run after (exit -6)" in sec
+                   and "MediaPipe could not read 2 of the 20 sampled frames before" in sec
+                   and "| Brow lowering (blendshape, 0–1) | 0.100 | — | — |" in sec))
+    st_old = _state(f0_b=30.0, f0_p=29.0, dur=60.0)
+    st_old["baseline"]["face"].update(_mp(mp_error="ValueError"))
+    st_old["post"]["face"].update(_mp())
+    sec_old = app.report(st_old, True)[0]
+    checks.append(("report, older run (mp_error next to real values) → no 'could not run', a short note instead",
+                   "could not run" not in sec_old
+                   and "MediaPipe could not read some frames before (ValueError)" in sec_old))
 
     # ── empty state ──
     checks.append(("no capture yet → the new placeholder", app.report({})[0] == app.UI.REPORT_PLACEHOLDER_MD))
