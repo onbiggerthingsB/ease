@@ -60,6 +60,16 @@ footer { display: none !important; }
    container to its content, ~920 px on a 1280 px laptop). */
 .gradio-container { width: 100% !important; max-width: 1100px !important; margin: 0 auto !important; }
 
+/* ── Focus [gradio] ─────────────────────────────────────────────────────── */
+/* One clear keyboard ring in the page's own colour (the browser default was a 1 px amber line,
+   and amber means "careful" on this page). Keyboard only: :focus-visible. */
+.gradio-container button:focus-visible,
+.gradio-container a:focus-visible,
+.gradio-container summary:focus-visible {
+  outline: 2px solid var(--ease-sage);
+  outline-offset: 2px;
+}
+
 /* ── Header ─────────────────────────────────────────────────────────────── */
 /* --block-padding: 0 drops gr.HTML's inner padding so the header lines up with the steps. */
 #ease-header { --block-padding: 0; padding: 12px 0 4px; }
@@ -128,6 +138,10 @@ footer { display: none !important; }
 .ease-status--ok::before { background: var(--ease-sage-mid); }
 .ease-status--warn, .ease-status--stale { color: var(--ease-amber); }
 .ease-status--warn::before, .ease-status--stale::before { background: var(--ease-amber-dot); }
+/* While Analyze runs: the step and the seconds. The line is re-created every second, so no
+   fade here (it would blink); the ticking seconds are the sign of life. */
+.ease-status--running { color: var(--ease-sage-deep); transition: none; }
+.ease-status--running::before { background: var(--ease-sage-mid); }
 /* Analyzed but NOT saved: never a tick — the strongest status on the page. */
 .ease-status--error { color: var(--ease-red); font-weight: 600; }
 .ease-status--error::before { background: var(--ease-red-dot); }
@@ -138,6 +152,8 @@ footer { display: none !important; }
 .ease-card-detail p, .ease-card-detail li { font-size: 14px; }
 
 /* ── Results ────────────────────────────────────────────────────────────── */
+/* [gradio] the chart's download / fullscreen icons: 28 px targets (they were 18 px). */
+#ease-report-chart button[aria-label] { min-width: 28px; min-height: 28px; justify-content: center; }
 #ease-results-actions { --layout-gap: 12px; align-items: center; }
 #ease-download {
   --button-secondary-background-fill: var(--ease-card);
@@ -235,6 +251,8 @@ footer { display: none !important; }
   border-radius: 12px;
 }
 #ease-about { margin-top: 12px; }
+/* [gradio] the accordion's header button: at least a 40 px target (it was 22 px tall). */
+#ease-how > button, #ease-about > button { min-height: 40px; }
 .ease-about-body { --block-padding: 0; }
 .ease-about-list {
   display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 4px 0 12px;

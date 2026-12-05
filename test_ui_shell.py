@@ -48,6 +48,7 @@ Checks the parts of the new page shell that must not drift:
 No media, no models; the only files written are two throwaway clip stand-ins in a temp folder.
 Run:  .venv/bin/python test_ui_shell.py     (exit 0 = PASS, 1 = FAIL)
 """
+import inspect
 import re
 import sys
 import tempfile
@@ -57,6 +58,17 @@ import gradio as gr
 
 import app
 import ui_shell as UI
+
+
+def _final(out):
+    """The Analyze buttons' handler streams (status-line updates while it runs, then the
+    result): its last yield's (session, message, chart). Any other handler's value as it is."""
+    if inspect.isgenerator(out):
+        last = None
+        for last in out:
+            pass
+        return tuple(last[:3])
+    return out
 
 
 def _copy_checks(checks):
@@ -314,26 +326,34 @@ def _ui_checks(checks):
                            len(d) == 1 and d[0].fn is app._ensure_previewable
                            and same(d[0].inputs, [v]) and same(d[0].outputs, [v])))
 
-    # Analyze → do_analyze(silent, reading, participant, <label>, session) → session, detail, chart
+    # Analyze → do_analyze(silent, reading, participant, <label>, session) → session, detail, chart,
+    # streamed with this card's status line (named steps + seconds) as the progress
     spy = {}
     real = app.do_analyze
-    app.do_analyze = lambda sil, rdg, p, label, s: spy.setdefault("labels", []).append(label)
+    def _spy_analyze(sil, rdg, p, label, s, on_stage=None):
+        spy.setdefault("labels", []).append(label)
+        return s, "", None                     # do_analyze's shape: session, message, chart
+    app.do_analyze = _spy_analyze
     try:
         for side, label in (("before", "baseline"), ("after", "post")):
             sil, rdg = vids[side]
             d = deps_on(by_id[f"ease-{side}-analyze"], "click")
             wired = (len(d) == 1
                      and same(d[0].inputs, [sil, rdg, pid, session])
-                     and same(d[0].outputs, [session, by_id[f"ease-{side}-detail"], chart]))
+                     and same(d[0].outputs, [session, by_id[f"ease-{side}-detail"], chart,
+                                             by_id[f"ease-{side}-status"]]))
             if wired:
-                d[0].fn(None, None, "P-1", {})
-            checks.append((f"Analyze {side}: same inputs/outputs as before", wired))
+                _final(d[0].fn(None, None, "P-1", {}))
+            checks.append((f"Analyze {side}: same inputs; outputs + this card's status line", wired))
+            checks.append((f"Analyze {side}: streams (its status line is the progress, no spinner)",
+                           wired and inspect.isgeneratorfunction(d[0].fn)
+                           and d[0].show_progress == "hidden"))
             checks.append((f"Analyze {side}: calls do_analyze with label {label!r}",
                            wired and spy.get("labels", [None])[-1] == label))
             # a slot still naming a clip that is gone (a click before the slots were emptied)
             gone = str(Path(app.__file__).with_name("no-such-clip-ease-test.mp4"))
             n_calls, st0 = len(spy.get("labels", [])), {"baseline": {"time": "T1"}}
-            out = d[0].fn(gone, gone, "P-1", st0) if wired else None
+            out = _final(d[0].fn(gone, gone, "P-1", st0)) if wired else None
             checks.append((f"Analyze {side}: a slot whose clip is gone → refused (UI.CLIPS_GONE_MD), do_analyze "
                            "never called, the session and the chart left as they are",
                            wired and len(spy.get("labels", [])) == n_calls
@@ -482,7 +502,7 @@ def _ui_checks(checks):
                 sil_f, rdg_f = Path(td) / "SIL.mp4", Path(td) / "RDG.mp4"
                 for f in (sil_f, rdg_f):
                     f.write_bytes(b"not a real clip")
-                s1, gate_msg, _img = click.fn(str(sil_f), str(rdg_f), "", s0)
+                s1, gate_msg, _img = _final(click.fn(str(sil_f), str(rdg_f), "", s0))
                 h_after, keep = an[0].fn(s1, pending, str(sil_f), str(rdg_f))
                 kept = sil_f.exists() and rdg_f.exists()
             checks.append((f"{side}: upload → gated Analyze → still 'new clip not analyzed', not ✓, clips kept",

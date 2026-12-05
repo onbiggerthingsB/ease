@@ -200,6 +200,13 @@ def _status_div(kind: str, text: str) -> str:
             f"{html.escape(text)}</div>")
 
 
+def card_running_html(stage: str | None, seconds: float) -> str:
+    """The card's status line while its Analyze runs: the step it is on (do_analyze's own words,
+    e.g. "Step 1 of 3 · reading the face in the silent clip") and the whole seconds so far. No
+    percentage: the steps take very different times."""
+    return _status_div("running", f"{stage or 'Starting the analysis'} · {int(seconds)} s")
+
+
 def card_status_html(state: Mapping | None, label: str, stale: bool = False) -> str:
     """One-line status for a before/after card, as HTML for a gr.HTML component.
 

@@ -15,6 +15,7 @@ paths (before the slots were emptied) is refused: nothing analyzed or saved, the
 and status kept, and the message says to upload the clips again.
 Run:  .venv/bin/python test_upload_ui.py     (exit 0 = PASS, 1 = FAIL)
 """
+import inspect
 import sys
 import tempfile
 from pathlib import Path
@@ -23,6 +24,17 @@ import gradio as gr
 
 import app
 import ui_shell as UI
+
+
+def _final(out):
+    """The Analyze buttons' handler streams (status-line updates while it runs, then the
+    result): its last yield's (session, message, chart). Any other handler's value as it is."""
+    if inspect.isgenerator(out):
+        last = None
+        for last in out:
+            pass
+        return tuple(last[:3])
+    return out
 
 
 def _slots_after_analyze_checks(demo, checks):
@@ -65,7 +77,7 @@ def _slots_after_analyze_checks(demo, checks):
                 app.analyze_face_video = face_fn
                 s_clip, r_clip = upload(tag)
                 _h, pending = upload_ref.fn(state)
-                state, msg, _img = click.fn(s_clip, r_clip, pid, state)
+                state, msg, _img = _final(click.fn(s_clip, r_clip, pid, state))
                 status, last["pending"] = status_ref.fn(state, pending, s_clip, r_clip)
                 return state, msg, status, clear.fn(s_clip, r_clip), (Path(s_clip), Path(r_clip))
             last = {}
@@ -89,7 +101,7 @@ def _slots_after_analyze_checks(demo, checks):
             # a second click that still sends the deleted paths (before the slots were emptied):
             # refused — nothing analyzed or saved, the card's result and status kept
             n_saves, gone = len(saves), [str(f) for f in files]
-            st_s, msg_s, img_s = click.fn(*gone, "P-1", st)
+            st_s, msg_s, img_s = _final(click.fn(*gone, "P-1", st))
             status_s, pend_s = status_ref.fn(st_s, last["pending"], *gone)
             checks.append(("second click with the already-deleted clips → refused: nothing saved, "
                            "the card's result untouched, the chart left alone",
@@ -102,7 +114,7 @@ def _slots_after_analyze_checks(demo, checks):
             reached = []
             app.analyze_face_video = lambda p: reached.append(p) or dict(face)
             half = upload("half")[0]
-            one_gone = click.fn(half, gone[1], "P-1", st)
+            one_gone = _final(click.fn(half, gone[1], "P-1", st))
             checks.append(("…one slot's clip gone (the other still on disk) → refused too: the engines never "
                            "run, nothing saved, the remaining clip kept",
                            one_gone[1] == UI.CLIPS_GONE_MD and not reached and len(saves) == n_saves
@@ -121,7 +133,7 @@ def _slots_after_analyze_checks(demo, checks):
                            and "✓" not in status and st2["baseline"] is st["baseline"]
                            and last["pending"].get("deleted") is True))
             # a further click on the now-empty slots: refused by do_analyze, and the line keeps saying so
-            st3, msg3, _ = click.fn(None, None, "P-1", st2)
+            st3, msg3, _ = _final(click.fn(None, None, "P-1", st2))
             status3, pend3 = status_ref.fn(st3, last["pending"], None, None)
             checks.append(("…then Analyze on the emptied slots → 'upload the clips first', and the status "
                            "line still says the clips were deleted (until the next upload)",

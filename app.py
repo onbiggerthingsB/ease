@@ -217,6 +217,20 @@ EASE_THEME = gr.themes.Soft(
     body_background_fill="#F1EFE8",
     block_background_fill="#FFFFFF",
     button_primary_text_color="#FFFFFF",
+    # contrast (WCAG AA, 4.5:1 for text): white on sage-600 is 6.2:1 (sage-500 was 4.3:1); the
+    # field labels on their pale-sage chip take sage-700; the "- or -" and placeholder greys
+    # darken from stone-400 (2.5:1) to 5.5:1 on white
+    button_primary_background_fill="#0F6E56",
+    button_primary_background_fill_hover="#0C5A48",
+    button_primary_border_color="#0F6E56",
+    button_primary_border_color_hover="#0C5A48",
+    block_title_text_color="#0C5A48",
+    body_text_color_subdued="#6B6862",
+    input_placeholder_color="#6B6862",
+    # the participant-ID field's focus edge: sage, 3:1+ against white (Gradio's default is a
+    # pale indigo, 1.9:1 and off-palette)
+    input_border_color_focus="#0F6E56",
+    input_shadow_focus="0 0 0 2px rgba(15, 110, 86, 0.25)",
     # the named properties only (Gradio's default animates `all`); transform for the press below
     button_transition=("background-color 160ms ease, border-color 160ms ease, color 160ms ease, "
                        "transform 160ms cubic-bezier(0.23, 1, 0.32, 1)"),
@@ -1471,7 +1485,15 @@ def _exit_when_manager_gone(fd: int, exit_fn=_exit_now, poll_s: float = 1.0) -> 
         time.sleep(poll_s)
 
 
-def do_analyze(silent_clip, reading_clip, participant, label, state):
+def _stage(on_stage, i, desc):
+    """Report which step of the analysis is running ("Step i of 3 · …") to on_stage, when the
+    page passed one (analyze_card_live); a no-op for direct calls (tests, headless runs).
+    Display only: nothing measured depends on it."""
+    if on_stage is not None:
+        on_stage(f"Step {i} of 3 · {desc}")
+
+
+def do_analyze(silent_clip, reading_clip, participant, label, state, on_stage=None):
     """Analyze one timepoint with STRICT clip→channel routing (each channel reads only
     the clip the study design makes valid; a missing clip gates its channels to None and
     NEVER falls back to the wrong clip — talking moves the brow and mouth AUs, so face must
@@ -1485,6 +1507,9 @@ def do_analyze(silent_clip, reading_clip, participant, label, state):
 
     If a clip is absent, only its channels are gated to None (recorded honestly); we do
     not substitute the other clip. Result is persisted to runs/ for join_outcomes.py.
+
+    `on_stage` (optional, from the page) is told which step is running — face, voice, saving —
+    so the card's status line shows honest steps instead of a bare spinner. Display only.
 
     Both clips are deleted once this has run on them, whatever the outcome (also when it fails
     partway), so a message that asks for another Analyze also says to upload both clips again
@@ -1510,6 +1535,7 @@ def do_analyze(silent_clip, reading_clip, participant, label, state):
     try:
         # FACE ← SILENT clip (talking would corrupt AU12). A backend error (broken OpenFace
         # env / timeout) is kept distinct from a genuine no-face clip; both gate face to None.
+        _stage(on_stage, 1, "reading the face in the silent clip")
         face_raw = analyze_face_video(silent_clip) if silent_clip else None
         face_backend_err = isinstance(face_raw, dict) and "_backend_error" in face_raw
         face = None if face_backend_err else face_raw  # state holds a real AU dict or None
@@ -1523,6 +1549,7 @@ def do_analyze(silent_clip, reading_clip, participant, label, state):
             silent_speech_flag = mv is not None and mv > SILENT_MAX_MEAN_DB
 
         # VOICE ACOUSTICS (openSMILE / eGeMAPS) ← READING clip audio only.
+        _stage(on_stage, 2, "measuring the voice in the description clip")
         reading_wav = extract_audio_16k(reading_clip) if reading_clip else None
         reading_audio_missing = bool(reading_clip) and reading_wav is None
 
@@ -1568,6 +1595,7 @@ def do_analyze(silent_clip, reading_clip, participant, label, state):
                         "time": datetime.now().isoformat(),
                         "provenance": run_provenance()}
 
+        _stage(on_stage, 3, "saving the result")
         timepoint = "pre" if label == "baseline" else "post"
         save_warning = ""
         try:
@@ -1634,7 +1662,7 @@ def do_analyze(silent_clip, reading_clip, participant, label, state):
         _end_analysis(analysing)       # last: the manager may stop the app once this is done
 
 
-def analyze_card(silent_clip, reading_clip, participant, label, state):
+def analyze_card(silent_clip, reading_clip, participant, label, state, on_stage=None):
     """The Analyze buttons' handler: do_analyze() on the card's two upload slots — unless a slot
     still names a clip that is no longer on disk. do_analyze deletes the clips it ran on, and the
     page empties their slots only in the last step after Analyze, so a click in between sends the
@@ -1643,7 +1671,45 @@ def analyze_card(silent_clip, reading_clip, participant, label, state):
     saved or deleted, the session and the chart left as they are."""
     if any(UI.clip_deleted(c) for c in (silent_clip, reading_clip)):
         return state, UI.CLIPS_GONE_MD, gr.skip()
-    return do_analyze(silent_clip, reading_clip, participant, label, state)
+    return do_analyze(silent_clip, reading_clip, participant, label, state, on_stage)
+
+
+def analyze_card_live(silent_clip, reading_clip, participant, label, state):
+    """The Analyze buttons' handler, as a generator the page streams: analyze_card() runs in a
+    worker thread while the card's status line shows the step it is on (do_analyze's on_stage:
+    face, voice, saving) and the seconds so far. Honest progress: named steps and elapsed time,
+    no bar or percentage, because the face step takes much longer than the others.
+
+    Yields (session, card message, chart, status line). Every yield but the last changes only
+    the status line; the last is analyze_card's own result and leaves the status line to the
+    step after it (UI.status_after_analyze). The worker is not a daemon: if the page goes away
+    mid-analysis it still finishes, so do_analyze still deletes the clips and saves the result."""
+    now = {"stage": None}
+    box = {}
+
+    def work():
+        try:
+            box["out"] = analyze_card(silent_clip, reading_clip, participant, label, state,
+                                      on_stage=lambda text: now.__setitem__("stage", text))
+        except Exception as e:    # analyze_card catches its own errors; this is a last guard
+            box["err"] = e
+
+    t0 = time.monotonic()
+    worker = threading.Thread(target=work, name=f"ease-analyze-{label}")
+    worker.start()
+    shown = None
+    while worker.is_alive():
+        line = UI.card_running_html(now["stage"], time.monotonic() - t0)
+        if line != shown:                 # one update per new step or new second, not per poll
+            shown = line
+            yield gr.skip(), gr.skip(), gr.skip(), line
+        worker.join(0.25)
+    if "err" in box:
+        yield (state, f"Analysis error: {str(box['err'])[:200]}\n\n{UI.REANALYZE_NOTE}",
+               empty_plot(), gr.skip())
+        return
+    st, msg, chart = box["out"]
+    yield st, msg, chart, gr.skip()
 
 
 _STATUS_DOT = {"green": "toward", "gray": "within", "amber": "away", "na": "n/a"}
@@ -2100,8 +2166,11 @@ def build_ui():
                                           elem_classes=["ease-report"])
                 # No visible label: Gradio draws it as a badge over the image's top-left corner,
                 # on top of the chart's own first title. alt_text keeps the accessible name.
+                # download + fullscreen only: "share" posts to Hugging Face, meaningless (and
+                # unwanted) for a local research tool
                 circumplex_img = gr.Image(label=UI.CHART_LABEL, show_label=False,
                                           alt_text=UI.CHART_LABEL, value=empty_plot(),
+                                          buttons=["download", "fullscreen"],
                                           elem_id="ease-report-chart",
                                           elem_classes=["ease-report-chart"])
                 report_md = gr.Markdown("", elem_id="ease-report-md", elem_classes=["ease-report"])
@@ -2160,19 +2229,28 @@ def build_ui():
                 _after_upload(_label), inputs=[session], outputs=[_status, _pending], **_quiet)
 
         # --- wire callbacks (unchanged routing: silent->face, description->voice) ---
+        def _analyze_live(label):
+            # a real generator function, so Gradio streams it (the card's status line is the
+            # progress: show_progress hidden, no spinner over the message or the chart)
+            def run(sil, rdg, pid, s):
+                yield from analyze_card_live(sil, rdg, pid, label, s)
+            return run
+
         bl_btn.click(
-            lambda sil, rdg, pid, s: analyze_card(sil, rdg, pid, "baseline", s),
+            _analyze_live("baseline"),
             inputs=[bl_silent, bl_reading, participant_box, session],
-            outputs=[session, bl_out, circumplex_img],
+            outputs=[session, bl_out, circumplex_img, bl_status],
+            show_progress="hidden",
         ).then(_after_analyze("baseline"), inputs=[session, bl_pending, bl_silent, bl_reading],
                outputs=[bl_status, bl_pending],
                **_quiet).then(_report_after_analyze, inputs=[session, report_basis],
                               outputs=[report_head, report_md, report_basis], **_quiet).then(
             _clear_deleted_clips, inputs=[bl_silent, bl_reading], outputs=[bl_silent, bl_reading], **_quiet)
         po_btn.click(
-            lambda sil, rdg, pid, s: analyze_card(sil, rdg, pid, "post", s),
+            _analyze_live("post"),
             inputs=[po_silent, po_reading, participant_box, session],
-            outputs=[session, po_out, circumplex_img],
+            outputs=[session, po_out, circumplex_img, po_status],
+            show_progress="hidden",
         ).then(_after_analyze("post"), inputs=[session, po_pending, po_silent, po_reading],
                outputs=[po_status, po_pending],
                **_quiet).then(_report_after_analyze, inputs=[session, report_basis],
