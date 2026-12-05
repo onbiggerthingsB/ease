@@ -339,6 +339,15 @@ def main() -> int:
                    and "voice_f0_jump" not in codes(vb_ok, dict(vb_ok, F0_mean_semitone=40.0,
                                                                   no_voiced_speech=True))
                    and "voice_f0_jump" in codes(vb_ok, dict(vb_ok, F0_mean_semitone=40.0))))
+    old_muted = {"F0_mean_semitone": 0.0, "F0_variability": 0.0, "jitter": 0.0, "shimmer_dB": 0.0,
+                 "HNR_dB": 0.0, "loudness_mean": 1.0, "duration_s": 30.0, "source_sample_rate_hz": 48000}
+    s_m = scoring.score_v2({"voice_stress": old_muted}, {"voice_stress": dict(old_muted, F0_mean_semitone=30.0,
+                                                                              HNR_dB=8.0, shimmer_dB=1.2)})
+    dm = {d["key"]: d for d in s_m["descriptors"] if d["channel"] == "voice"}
+    checks.append(("older muted run: report descriptors show no 0.0 HNR / shimmer and no change from it",
+                   dm["HNR_dB"]["pre"] is None and dm["HNR_dB"]["delta"] is None
+                   and dm["shimmer_dB"]["delta"] is None and dm["loudness_mean"]["delta"] == 0.0
+                   and s_m["channels"]["voice"]["verdict"] == "not_evaluable"))
     import ui_shell
     checks.append(("status line has plain words for 'no voiced speech'",
                    "microphone" in ui_shell._VOICE_STATUS_WORDS.get("no voiced speech", "")))

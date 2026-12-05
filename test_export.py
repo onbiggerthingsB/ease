@@ -258,6 +258,16 @@ def main() -> int:
     checks.append(("voiced speech: recorded seconds, and an older 0.0-pitch clip reads as none",
                    rq["pre"]["voiced_s"] == "6.5" and rq["pre"]["no_voiced_speech"] == "False"
                    and rq["post"]["voiced_s"] == "0.0" and rq["post"]["no_voiced_speech"] == "True"))
+    # an older muted run: its 0.0 pitch / jitter / shimmer / HNR / arousal export blank, no Δ from them
+    m_b, m_p = _entry("MUT", 0.1, 0.0, 60.0), _entry("MUT", 0.1, 24.0, 60.0)
+    m_b["voice_stress"].update({"jitter": 0.0, "shimmer_dB": 0.0, "HNR_dB": 0.0, "F0_variability": 0.0,
+                                "vocal_arousal_index": -2.58})
+    rm = {r["timepoint"]: r for r in _read(app.export_csv({"baseline": m_b, "post": m_p}))}
+    blanked = ("F0_mean_semitone", "F0_variability", "jitter", "shimmer_dB", "HNR_dB", "vocal_arousal_index")
+    checks.append(("older muted run: voiced-only values blank on its row and on the Δ row, loudness kept",
+                   all(rm["pre"][c] == "" and rm["delta"][c] == "" for c in blanked)
+                   and rm["pre"]["loudness_mean"] == "1.0" and rm["delta"]["loudness_mean"] == "0.0"
+                   and rm["pre"]["no_voiced_speech"] == "True"))
     checks.append(("old-format entries: 2026-12 QC value cells blank (can't be told)",
                    all(by_tp["pre"][c] == "" for c in QC_VALUE_EXPORT_COLS)))
     checks.append(("old-format entries: appended cells blank, qc flags False/blank",

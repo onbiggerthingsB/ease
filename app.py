@@ -1290,6 +1290,9 @@ def _export_row(entry: dict, timepoint: str) -> dict:
     voice = entry.get("voice_stress") or {}
     if not isinstance(voice, dict) or "error" in voice:
         voice = {}
+    # an older muted run stored pitch / jitter / shimmer / HNR / arousal as 0.0: export them blank,
+    # as the current analyzer stores them, so no Δ is computed from them (the run is not changed)
+    voice = scoring.blank_unvoiced(voice)
     row = {
         "participant": _norm_participant(entry.get("participant")),
         "timepoint": timepoint,

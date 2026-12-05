@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from join_outcomes import build_merged
+from join_outcomes import _add_arousal_delta, build_merged, load_emotion_json
 
 
 def write_csv(path, rows):
@@ -188,6 +188,28 @@ def linkage_checks():
                    and abs(float(rows[("001", "pre")]["va_jitter"]) - 0.03) < 1e-12),
             _check("leading zeros (numeric IDs): no '1' / '2' rows, '002' kept as text",
                    lambda: set(rows) == {("001", "pre"), ("001", "post"), ("002", "pre")}),
+        ]
+
+    # an OLDER muted run (pitch / jitter / shimmer / HNR / arousal saved as 0.0, no voiced_s, no flag)
+    with tempfile.TemporaryDirectory() as td:
+        runs = Path(td) / "runs"
+        runs.mkdir()
+        muted = dict(_voice(0.0, -2.58, jitter=0.0), shimmer_dB=0.0, HNR_dB=0.0, F0_variability=0.0)
+        write_result(runs, "M01", "pre", _face(0.2), muted)
+        write_result(runs, "M01", "post", _face(0.2), _voice(24.0, 0.9))
+        emo, _w = load_emotion_json(runs)
+        r = {tp: row for tp, row in zip(emo["timepoint"], emo.to_dict("records"))}
+        nan = lambda v: v is None or (isinstance(v, float) and v != v)
+        checks += [
+            _check("older muted run: 0.0 pitch / jitter / shimmer / HNR / arousal lifted blank, loudness kept",
+                   lambda: all(nan(r["pre"].get(f"va_{k}")) for k in
+                               ("F0_mean_semitone", "jitter", "shimmer_dB", "HNR_dB", "vocal_arousal_index"))
+                   and r["pre"]["va_loudness_mean"] == 1.0),
+            _check("older muted run: flagged (voice_no_voiced_speech True, va_voiced_s 0); voiced run not",
+                   lambda: r["pre"]["voice_no_voiced_speech"] is True and r["pre"]["va_voiced_s"] == 0.0
+                   and nan(r["post"].get("voice_no_voiced_speech"))),
+            _check("older muted run: no arousal-index Δ from its 0.0 values",
+                   lambda: nan(_add_arousal_delta(emo)["vocal_arousal_index_delta"].iloc[0])),
         ]
 
     # drift guard: the arousal components mirrored in v2_export == voice_features._AROUSAL_NORMS

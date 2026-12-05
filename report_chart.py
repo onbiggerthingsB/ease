@@ -20,7 +20,9 @@ the true size printed in its label. Every plotted point carries its native chang
   * a descriptor with no noise band (jitter, AU01/AU04/AU09) or whose noise status scoring
     withheld (beyond_noise None — e.g. its channel is not evaluable) → its native change as
     text at the LEFT edge of the plot, outside the noise band, so it never reads as "zero" or
-    "within noise"; the status column says "No noise band" / "Not assessed".
+    "within noise"; the status column says "No noise band" / "Not assessed";
+  * a descriptor scoring only describes (no beyond_noise — scoring v2 never judges a
+    descriptor) → likewise its change as text at the left edge, status "Described only".
 The chart never makes a noise judgement scoring did not make: beyond_noise is taken from
 the score as given (True / False), never recomputed from delta / band.
 Status is never colour-only: toward = right-pointing triangle, away = left-pointing
@@ -195,10 +197,14 @@ def _descriptor_row(dsc, channel_verdicts=None):
         return row
     beyond = dsc.get("beyond_noise")
     ch_verdict = (channel_verdicts or {}).get(channel)
-    if not isinstance(beyond, bool) or ch_verdict in ("not_evaluable", "missing"):
-        # scoring withheld the noise judgement (or the channel failed QC): undetermined —
-        # show the number, never a point or a beyond/within-noise claim
+    if ch_verdict in ("not_evaluable", "missing"):
+        # the channel failed QC: undetermined — show the number, never a point or a claim
         row.update(status="Not assessed", note=f"change {native}", note_left=True)
+        return row
+    if not isinstance(beyond, bool):
+        # scoring v2 describes a descriptor and never judges it against a band: the number as
+        # text, never a point next to the shaded band (that would read as within / beyond it)
+        row.update(status="Described only", note=f"change {native}", note_left=True)
         return row
     x_true = delta / band                         # two-sided: right = increased
     x, clipped = _place(x_true)
@@ -408,7 +414,7 @@ def build_figure(score: dict) -> Figure:
         Line2D([], [], marker="<", markerfacecolor=AWAY, label="Away from calmer", **ring),
         Patch(facecolor=NOISE_FILL, edgecolor="none", label="Rule-of-thumb band"),
     ]
-    if descs:
+    if any(r.get("x") is not None for r in descs):   # only when a diamond is actually drawn
         handles.append(Line2D([], [], linestyle="none", marker="D", markersize=MARKER_SIZE,
                               markerfacecolor=PAGE_BG, markeredgecolor=DESCRIPTOR,
                               markeredgewidth=1.8, label="Descriptor"))

@@ -358,6 +358,29 @@ def _voiced_s(blk):
     return v
 
 
+# The voice values that exist only where there is voiced speech — the same keys as
+# voice_features.VOICED_ONLY_KEYS (test_voice_features_synthetic fails if they drift apart; that
+# module needs openSMILE, so it is not imported here). voice_features stores them as NaN for a clip
+# with no voiced speech; an older run stored them as 0.0 (openSMILE's value then). blank_unvoiced()
+# reads such an older run the way the current analyzer stores it, so the report, the CSV and the
+# merged table never show a 0.0 pitch / jitter / shimmer / HNR, or a change from it.
+VOICED_ONLY_KEYS = ("F0_mean_semitone", "F0_variability", "jitter", "shimmer_dB", "HNR_dB",
+                    "alpha_ratio", "hammarberg_index", "vocal_arousal_index",
+                    "F0_median_semitone", "F0_p20_semitone", "F0_p80_semitone")
+
+
+def blank_unvoiced(voice):
+    """`voice` with every VOICED_ONLY_KEYS value set to None and no_voiced_speech True when it has
+    no voiced speech (_voiced_s == 0: flagged, or an older run's pitch of exactly 0.0) — a new dict,
+    the saved one is never changed; _voiced_s still reads it as none. Any other input (a voiced
+    clip, an error dict, None) is returned as it is."""
+    if not isinstance(voice, dict) or "error" in voice or _voiced_s(voice) != 0:
+        return voice
+    out = {k: (None if k in VOICED_ONLY_KEYS else v) for k, v in voice.items()}
+    out["no_voiced_speech"] = True
+    return out
+
+
 # ───────────────────────────── channel scoring ─────────────────────────────
 
 def _score_channel(channel, b, p):
@@ -409,7 +432,10 @@ def _descriptors(b, p, channels):
     out = []
     for d in DESCRIPTORS:
         ch = d["channel"]
-        pre, post = _pair((_block(b, ch), _block(p, ch)), d["key"])
+        blocks = (_block(b, ch), _block(p, ch))
+        if ch == "voice":   # an older muted run's 0.0 values are no values (blank_unvoiced)
+            blocks = tuple(blank_unvoiced(blk) for blk in blocks)
+        pre, post = _pair(blocks, d["key"])
         delta = (post - pre) if (pre is not None and post is not None) else None
         out.append({"key": d["key"], "channel": ch, "label": d["label"], "unit": d["unit"],
                     "fmt": d["fmt"], "pre": pre, "post": post, "delta": delta,

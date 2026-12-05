@@ -222,17 +222,26 @@ def _clip_info(cap) -> dict:
             "video_backend": backend}
 
 
-def _frame_time_s(cap, i, fps):
-    """Timestamp (s) of the frame just read. Prefer the container's own clock
-    (CAP_PROP_POS_MSEC — right for variable-frame-rate browser .webm, where i / fps drifts);
-    fall back to i / fps when the backend gives nothing usable (NaN, negative, or 0 past the
-    first frame). None if neither is available."""
+def _container_time_s(cap, i):
+    """The container clock's timestamp (s) of the frame just read (CAP_PROP_POS_MSEC), or None
+    when the backend gives nothing usable (NaN, negative, or 0 past the first frame)."""
     try:
         ms = float(cap.get(cv2.CAP_PROP_POS_MSEC))
     except Exception:
         ms = float("nan")
     if math.isfinite(ms) and ms >= 0 and (ms > 0 or i == 0):
         return ms / 1000.0
+    return None
+
+
+def _frame_time_s(cap, i, fps):
+    """Timestamp (s) of the frame just read. Prefer the container's own clock
+    (CAP_PROP_POS_MSEC — right for variable-frame-rate browser .webm, where i / fps drifts);
+    fall back to i / fps when the backend gives nothing usable (NaN, negative, or 0 past the
+    first frame). None if neither is available."""
+    t = _container_time_s(cap, i)
+    if t is not None:
+        return t
     return i / fps if (fps is not None and fps > 0) else None
 
 
@@ -269,15 +278,28 @@ def _edge_flags(box, w, h) -> tuple:
     return past, (top or x1 < mx or x2 > w - mx or y2 > h - my), top
 
 
-def _duration_s(times):
-    """Clip length (s) from the decoded frames' timestamps: first → last frame, plus one median
+def _duration_s(times, clock=None):
+    """Clip length (s) from the decoded frames' timestamps: earliest → latest frame, plus one median
     frame interval for the last frame's own time on screen; rounded to ms. Frames without a
-    timestamp (None) are left out. None when fewer than two have one, or the clock never advances."""
+    timestamp (None) are left out. None when fewer than two have one, or the clock never advances.
+
+    One clock only. `clock` = each frame's container timestamp (_container_time_s, None where the
+    backend gave none): when every frame after the first has one, those are used; when none does,
+    `times` (container time or the i / fps fallback, _frame_time_s) is; a MIX of the two → None —
+    a .webm's reported fps can be far off, so a span read across both clocks could make the clip
+    look too short and falsely block it. Without `clock`, `times` is used as given."""
+    if clock is not None:
+        rest = clock[1:]
+        if rest and all(t is not None for t in rest):
+            times = clock
+        elif any(t is not None for t in rest):
+            return None
     ts = [t for t in times if t is not None]
     if len(ts) < 2:
         return None
-    steps = [b - a for a, b in zip(ts, ts[1:]) if b > a]
-    span = ts[-1] - ts[0]
+    srt = sorted(ts)
+    steps = [b - a for a, b in zip(srt, srt[1:]) if b > a]
+    span = srt[-1] - srt[0]
     if not steps or not span > 0:
         return None
     return round(span + float(np.median(steps)), 3)
@@ -323,6 +345,7 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
     spread = {k: [] for k in SPREAD_KEYS}  # per-used-frame values → median / sd / p90
     recs = []                               # per-used-frame records, full precision
     times = []          # every decoded frame's timestamp → duration_s
+    clock = []          # … its container-clock timestamp only (None where there is none)
     frame_hw = None     # (height, width) of the first decoded frame
     n_detected = 0      # sampled frames where get_face found a face (its crop may still be unusable)
     n_past = n_edge = n_top = 0  # … whose box is past / reaches an edge / reaches the top (_edge_flags)
@@ -334,6 +357,7 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
             if not ok:
                 break
             times.append(_frame_time_s(cap, idx, clip["clip_fps"]))  # getters only: decoding untouched
+            clock.append(_container_time_s(cap, idx))
             if frame_hw is None:
                 frame_hw = frame.shape[:2]
             if idx % stride != 0:
@@ -416,7 +440,7 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
     out["gaze_pitch_mean"] = _mean([r["gaze_pitch"] for r in recs])
     out["face_px_mean"] = _mean([r["bbox_h"] for r in recs])
     out.update(clip)
-    out["duration_s"] = _duration_s(times)
+    out["duration_s"] = _duration_s(times, clock)
     out["frame_w"], out["frame_h"] = (int(frame_hw[1]), int(frame_hw[0])) if frame_hw else (None, None)
     out["n_detected"] = int(n_detected)  # ≥ n_used ≥ 1 here
     out["face_box_off_frame_frac"] = n_past / n_detected

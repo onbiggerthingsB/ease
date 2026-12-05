@@ -48,6 +48,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import scoring
 import v2_export
 from participant_ids import join_key, normalize_participant
 
@@ -158,10 +159,19 @@ def load_emotion_json(runs_dir: Path):
         # the JSON's voice_stress was declared known but never lifted into columns).
         vs = d.get("voice_stress") or {}
         if isinstance(vs, dict) and "error" not in vs:
+            # an older muted run stored the voiced-only values as 0.0: lift them blank, as the
+            # current analyzer stores them, so neither they nor the arousal Δ read as real values
+            vs = scoring.blank_unvoiced(vs)
             for k, val in vs.items():
                 if isinstance(val, bool) or not isinstance(val, (int, float)):
                     continue
                 row[f"va_{k}"] = val
+            # voiced time as scoring reads it (rebuilt for runs saved before voiced_s existed) and
+            # the no-voicing flag, blank when it can't be told — so a muted row is visible here
+            voiced = scoring._voiced_s(vs)
+            if voiced is not None:
+                row["va_voiced_s"] = voiced
+            row["voice_no_voiced_speech"] = None if voiced is None else voiced == 0
         rows.append(row)
     if not rows:
         return None, warns

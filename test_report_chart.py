@@ -259,8 +259,28 @@ def main() -> int:
                    [dict(_desc("loudness_mean", "voice", "Loudness", "", "{:+.2f}", 2.0, 0.9, 0.10),
                          beyond_noise=None)])
     _, ds = RC.chart_rows(unset)
-    check("beyond_noise None with a band → undetermined, never recomputed from delta/band",
-          ds[0]["x"] is None and ds[0]["status"] == "Not assessed", ds[0]["status"])
+    check("beyond_noise None with a band → described only, never recomputed from delta/band",
+          ds[0]["x"] is None and ds[0]["status"] == "Described only"
+          and ds[0]["note"].startswith("change "), ds[0]["status"])
+    # REAL score_v2 on a clean pair: descriptors carry no beyond_noise → "Described only" (never
+    # "Not assessed", which reads as a failed quality check), no diamond, no Descriptor legend
+    clean = scoring.score_v2(_tp(f0=24.0, loud=0.9, shim=1.1, hnr=5.0),
+                             _tp(f0=23.0, loud=1.4, shim=1.3, hnr=7.0, tension=0.10))
+    _, ds = RC.chart_rows(clean)
+    banded = [r for r in ds if r["sublabel"] == "Voice" and r["status"] != "No noise band"]
+    check("real score_v2, clean pair: banded voice descriptors say 'Described only', value as text",
+          banded and all(r["status"] == "Described only" and r["x"] is None for r in banded),
+          [(r["key"], r["status"]) for r in ds])
+    fig = RC.build_figure(clean)
+    legend_labels = lambda f: [t.get_text() for lg in f.legends for t in lg.get_texts()]
+    check("real score_v2, clean pair: no 'Descriptor' legend entry when no diamond is drawn",
+          "Descriptor" not in legend_labels(fig) and "Toward calmer" in legend_labels(fig),
+          legend_labels(fig))
+    legacy = _score(_face("toward"), _voice("toward"),
+                    [dict(_desc("loudness_mean", "voice", "Loudness", "", "{:+.2f}", 2.0, 0.9, 0.10),
+                          beyond_noise=True)])
+    check("  … and the entry is there when a (legacy, judged) descriptor diamond is drawn",
+          "Descriptor" in legend_labels(RC.build_figure(legacy)))
 
     hl, _ = RC.chart_rows(CASES["face_at_floor"])
     check("at_floor (scoring-length reason): no point, fixed note says heuristic",

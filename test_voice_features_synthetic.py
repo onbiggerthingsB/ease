@@ -34,6 +34,7 @@ import numpy as np
 import soundfile as sf
 
 import scoring
+import voice_features as vf
 from voice_features import (EGEMAPS_FEATURE_SET, F0_PERCENTILE_FEATURES, STRESS_FEATURES,
                             _flatten_egemaps, analyze_audio, extract_egemaps, stress_subset,
                             vocal_arousal_index)
@@ -234,6 +235,8 @@ def main() -> int:
     r = scoring.score_v2(entry(_sanitized(res_mute)), entry(_sanitized(res_mute)))
     checks.append(("scoring, both clips muted: not evaluable — never 'pitch unchanged'",
                    r["channels"]["voice"]["verdict"] == "not_evaluable" and "unchanged" not in r["headline"][1]))
+    checks.append(("scoring.VOICED_ONLY_KEYS == voice_features.VOICED_ONLY_KEYS (blank_unvoiced drift guard)",
+                   tuple(scoring.VOICED_ONLY_KEYS) == tuple(vf.VOICED_ONLY_KEYS)))
     ok = True
     print()
     for name, passed in checks:

@@ -324,7 +324,9 @@ def main():
     # names / dates). It stays in the stdout summary above for the operator's reference only.
     df = df.drop(columns=["file"], errors="ignore")
     lead = [c for c in ["participant", "timepoint", "duration_s"] if c in df.columns]
-    df = df[lead + [c for c in df.columns if c not in lead]]
+    # added 2026-12: appended LAST, so every earlier column keeps its position
+    added = [c for c in ("voiced_s", "no_voiced_speech") if c in df.columns]
+    df = df[lead + [c for c in df.columns if c not in lead and c not in added] + added]
     df.to_csv(args.csv, index=False, encoding="utf-8")
     print(f"\nSaved → {args.csv}")
 
