@@ -3,7 +3,8 @@
 Merges the per-channel CSVs in <base_dir> with the SMOKE-only result JSONs in
 <runs_dir> and asserts the integration contract:
   • one row per participant×timepoint (no duplicate keys),
-  • the new AU-only face_* columns are present (face channel reached the table),
+  • the new AU-only face_* columns are present (face channel reached the table; the
+    face_status / face_v2_verdict metadata columns do not count),
   • NO "unknown channel" warning (every result.json key is known to the join),
   • every merged result JSON is schema_version == 4.
 
@@ -15,7 +16,7 @@ import json
 import sys
 from pathlib import Path
 
-from join_outcomes import build_merged
+from join_outcomes import PAIR_COLS, STATUS_COLS, build_merged
 
 
 def main() -> int:
@@ -31,7 +32,9 @@ def main() -> int:
         dups = int(merged.duplicated(["participant", "timepoint"]).sum())
         if dups:
             errs.append(f"{dups} duplicate participant×timepoint row(s)")
-        face_cols = [c for c in merged.columns if c.startswith("face_")]
+        # face MEASUREMENTS only: face_status / face_v2_verdict are QC metadata, present even
+        # when no face value reached the table
+        face_cols = [c for c in merged.columns if c.startswith("face_") and c not in PAIR_COLS + STATUS_COLS]
         if not face_cols:
             errs.append("no face_* columns in merged table")
         else:
