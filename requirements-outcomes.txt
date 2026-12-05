@@ -1,0 +1,27 @@
+# EASE extra outcome modules — rppg_hr_hrv.py + voice_features.py
+#
+# These two modules are INDEPENDENT of the Py-Feat / wav2vec2 pipeline and are
+# installed in a SEPARATE virtual environment (.venv-outcomes) on purpose:
+# they require numpy + scipy versions that would otherwise downgrade/break the
+# numpy 1.23.5 / scipy 1.13.1 pins that Py-Feat 0.6.2 needs.
+#
+# Create + install:
+#     uv venv --python 3.11 .venv-outcomes
+#     VIRTUAL_ENV=.venv-outcomes uv pip install -r requirements-outcomes.txt
+# Run:
+#     .venv-outcomes/bin/python rppg_hr_hrv.py pre.mp4 post.mp4
+#     .venv-outcomes/bin/python voice_features.py pre.wav post.wav
+#
+# IMPORTANT: numpy<2 is REQUIRED. neurokit2 0.2.x calls np.trapz, which numpy 2.x
+# removed (renamed to np.trapezoid); on numpy 2.x the frequency-domain HRV
+# (LF/HF/LFHF) crashes. Pinning numpy<2 fixes it cleanly and mediapipe/scipy are
+# fine with numpy 1.26.4.
+
+opencv-python==4.13.0.92
+numpy<2          # see note above; 1.26.4 is the last numpy 1.x
+scipy==1.17.1
+pandas==3.0.3
+neurokit2==0.2.12
+mediapipe==0.10.35
+opensmile==2.6.0
+soundfile==0.13.1

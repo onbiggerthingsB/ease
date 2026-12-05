@@ -1,0 +1,3 @@
+# EASE release public key (Ed25519, hex). Laptops pin it at first install and accept
+# only packages signed with the matching private key, which stays on Kerun's Mac.
+5b647ea9056f3999b41f631565366abb5675ef30584e0dac2d9e24ec8e72f2e1

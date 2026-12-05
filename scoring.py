@@ -1,0 +1,398 @@
+"""v2 PRE→POST scoring: one directional headline marker per channel, QC-aware.
+
+Pure Python, standard library only, so the SAME scoring runs in every venv (.venv for the
+Gradio app, .venv-outcomes / .venv-face for scripts and tests). Nothing here reads or
+writes files; it only reads the stored timepoint dicts and returns plain numbers/strings.
+
+WHY v2 (approved item 2). The v1 tally in app.py counts five voice features plus face
+tension as six "channels", which over-weights voice (one recording → five votes) and gives
+loudness / shimmer / HNR a calmer-direction they do not reliably have. v2 instead:
+
+  * tallies exactly ONE headline marker per channel (one vote each, `of` = 2):
+        face  → tension_au        "Brow/forehead composite" = (AU01 + AU04 + AU09) / 3
+        voice → F0_mean_semitone  "Pitch"
+    both with direction −1 (lower = calmer);
+  * shows the other features as DESCRIPTORS: values and deltas only, never tallied and
+    with no calmer/away direction;
+  * refuses to give a direction when the comparison itself is untrustworthy (QC), or when
+    the face composite sits at its floor at rest (nothing to relax).
+
+VERDICTS (per channel)
+    missing        — no usable value at PRE and/or POST (no clip / no face / no audio /
+                     backend error / NaN)
+    not_evaluable  — data present but the PRE↔POST comparison fails QC (see below)
+    at_floor       — face only: composite < FACE_FLOOR at BOTH timepoints. HEURISTIC
+                     threshold (not a validated floor): at silent rest there is almost no
+                     brow activity, so a change cannot be read as relaxation.
+    within_noise   — |delta| <= band
+    toward / away  — beyond the band; toward if sign(delta) == direction, else away
+Precedence: missing > not_evaluable > at_floor > within_noise/toward/away.
+
+QC (each check runs only on the timepoint(s) where its field is present and finite; the
+pairwise checks — sample rate, PRE/POST ratios, pitch jump — need it at both. So old-format
+runs that predate a field are scored without that check and are never falsely flagged)
+    face  blocks: n_frames < FACE_MIN_FRAMES or det_rate < FACE_MIN_DET_RATE at either
+                  timepoint
+    face  warns : PRE/POST n_frames ratio > FACE_FRAMES_RATIO; speech detected in the
+                  silent clip (silent_speech_flag)
+    voice blocks: source_sample_rate_hz differs PRE vs POST; |delta F0| > VOICE_MAX_F0_JUMP
+                  semitones; either duration_s < MIN_VOICE_S; PRE/POST duration ratio >
+                  VOICE_DUR_RATIO
+
+Bands are heuristic measurement-noise half-widths (no established MDC; same values as the
+v1 report) pending the validation sub-study. MIN_VOICE_S and VOICE_DUR_RATIO mirror the
+constants of the same name in app.py, and FACE_MIN_FRAMES / FACE_MIN_DET_RATE /
+FACE_FRAMES_RATIO / VOICE_MAX_F0_JUMP mirror app.py's QC_* note thresholds (duplicated, not
+imported, so this module stays dependency-free; test_scoring.py fails if they drift apart).
+
+Numbers in QC reasons are printed with enough precision that a value just past a threshold
+never reads as equal to it (e.g. 19.96 s, not "20 s, need at least 20 s").
+
+timepoint_qc(entry, when) runs the blocking checks ONE timepoint can fail on its own (face frames
+analysed, face found in enough frames, description clip long enough) with the same thresholds and
+words, so the app can say so on that timepoint's card — while the participant is still there to
+re-record — instead of only when the report is generated.
+
+Usage:
+    from scoring import score_v2
+    s = score_v2(state["baseline"], state["post"])
+    s["tally"], s["headline"], s["qc"]
+"""
+
+from __future__ import annotations
+
+import math
+
+SCORING_VERSION = "v2-2026-10"
+
+# ── thresholds ──
+FACE_FLOOR = 0.02          # heuristic: composite below this at PRE and POST = at floor
+FACE_MIN_FRAMES = 10       # fewer analysed face frames than this = not evaluable
+FACE_MIN_DET_RATE = 0.6    # face found in fewer than this fraction of sampled frames
+FACE_FRAMES_RATIO = 2.0    # PRE/POST n_frames ratio above this = warning only
+MIN_VOICE_S = 20.0         # mirrors app.MIN_VOICE_S
+VOICE_DUR_RATIO = 2.0      # mirrors app.VOICE_DUR_RATIO
+VOICE_MAX_F0_JUMP = 3.0    # |delta pitch| above this (semitones) is not a plausible calming change
+
+_EPS = 1e-9                # float tolerance so a delta equal to the band counts as within it
+
+VERDICTS = ("toward", "within_noise", "away", "at_floor", "not_evaluable", "missing")
+
+# ── headline markers: exactly one per channel; the only things tallied ──
+CHANNELS = {
+    "face": {"key": "tension_au", "label": "Brow/forehead composite", "unit": "",
+             "fmt": "{:+.3f}", "band": 0.05, "direction": -1},
+    "voice": {"key": "F0_mean_semitone", "label": "Pitch", "unit": " st",
+              "fmt": "{:+.2f}", "band": 0.5, "direction": -1},
+}
+_CHANNEL_ORDER = ("face", "voice")
+_HEADLINE_UNIT = {"face": "", "voice": " semitones"}  # spelled out for plain sentences
+
+# ── descriptors: shown, never tallied, no calmer/away direction ──
+DESCRIPTORS = [
+    {"key": "F0_variability", "channel": "voice", "label": "Pitch variability",
+     "unit": "", "fmt": "{:+.3f}", "band": 0.05},
+    {"key": "loudness_mean", "channel": "voice", "label": "Loudness",
+     "unit": "", "fmt": "{:+.3f}", "band": 0.10},
+    {"key": "shimmer_dB", "channel": "voice", "label": "Voice shimmer",
+     "unit": " dB", "fmt": "{:+.3f}", "band": 0.20},
+    {"key": "HNR_dB", "channel": "voice", "label": "Voice clarity (HNR)",
+     "unit": " dB", "fmt": "{:+.2f}", "band": 1.0},
+    {"key": "jitter", "channel": "voice", "label": "Voice jitter",
+     "unit": "", "fmt": "{:+.4f}", "band": None},
+    {"key": "AU01", "channel": "face", "label": "AU01 inner brow raise",
+     "unit": "", "fmt": "{:+.3f}", "band": None},
+    {"key": "AU04", "channel": "face", "label": "AU04 brow lowering",
+     "unit": "", "fmt": "{:+.3f}", "band": None},
+    {"key": "AU09", "channel": "face", "label": "AU09 nose wrinkle",
+     "unit": "", "fmt": "{:+.3f}", "band": None},
+]
+
+_STATE_KEY = {"face": "face", "voice": "voice_stress"}
+_STATUS_KEY = {"face": "face_status", "voice": "voice_status"}
+_WHEN = (("before", 0), ("after", 1))
+
+
+# ───────────────────────────── helpers ─────────────────────────────
+
+def _num(x):
+    """Finite float, or None for None / NaN / ±inf / non-numeric / bool."""
+    if x is None or isinstance(x, bool):
+        return None
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def _block(tp, channel):
+    """The channel's measurement dict at one timepoint, or None if absent / an error dict."""
+    if not isinstance(tp, dict):
+        return None
+    blk = tp.get(_STATE_KEY[channel])
+    if not isinstance(blk, dict) or not blk:
+        return None
+    if "error" in blk or "_backend_error" in blk:
+        return None
+    return blk
+
+
+def _get(blk, key):
+    return _num(blk.get(key)) if isinstance(blk, dict) else None
+
+
+def _pair(blocks, key):
+    """(pre, post) numeric values of `key`, each None if absent."""
+    return _get(blocks[0], key), _get(blocks[1], key)
+
+
+def _verdict(delta, band, direction):
+    if abs(delta) <= band + _EPS:
+        return "within_noise"
+    return "toward" if (delta > 0) == (direction > 0) else "away"
+
+
+def _khz(hz):
+    return f"{hz / 1000:g}"
+
+
+def _past(value, limit, decimals, spec="f", max_decimals=6):
+    """`value` formatted with at least `decimals` digits, adding digits until it no longer
+    prints the same as `limit` — so a reason never reads "60% … need at least 60%"."""
+    d = decimals
+    while True:
+        out = format(value, f".{d}{spec}")
+        if d >= max_decimals or out != format(limit, f".{d}{spec}"):
+            return out
+        d += 1
+
+
+def _secs(s, limit=None):
+    """Seconds for a reason: 1 dp, trailing zeros dropped ('12 s', '19.5 s'); when `limit`
+    is given, more digits if needed so a just-short clip never prints as the limit."""
+    if limit is not None and format(round(s, 1), "g") == format(limit, "g") and s != limit:
+        return f"{_past(s, limit, 2).rstrip('0').rstrip('.')} s"
+    return f"{round(s, 1):g} s"
+
+
+def _sentence(msg):
+    """Capitalise a reason fragment for stand-alone display in the QC list."""
+    return msg[:1].upper() + msg[1:]
+
+
+def _plain(fmt):
+    """'{:+.3f}' → '{:.3f}' (magnitude format for plain sentences)."""
+    return fmt.replace("+", "")
+
+
+def _missing_reasons(channel, tps, blocks, pre, post):
+    """Plain-language reasons the channel has no usable PRE/POST value."""
+    what = "face" if channel == "face" else "voice"
+    reasons = []
+    for (when, i), val in zip(_WHEN, (pre, post)):
+        if val is not None:
+            continue
+        tp = tps[i]
+        if not isinstance(tp, dict) or not tp:
+            reasons.append(f"no {when} capture")
+            continue
+        status = tp.get(_STATUS_KEY[channel])
+        raw = tp.get(_STATE_KEY[channel])
+        if blocks[i] is None:
+            if isinstance(raw, dict) and ("error" in raw or "_backend_error" in raw):
+                reasons.append(f"{what} analysis failed {when}")
+            elif isinstance(status, str) and status and not status.startswith("ok"):
+                reasons.append(f"no {what} data {when} ({status})")
+            else:
+                reasons.append(f"no {what} data {when}")
+        else:
+            label = CHANNELS[channel]["label"].lower()
+            reasons.append(f"{label} not available {when}")
+    return reasons
+
+
+# ───────────────────────────── per-channel QC ─────────────────────────────
+
+def _face_qc(blocks, tps):
+    """(blocking reasons, warnings) for the face channel."""
+    blocks_out, warns = [], []
+    frames = _pair(blocks, "n_frames")
+    for (when, _), n in zip(_WHEN, frames):
+        if n is not None and n < FACE_MIN_FRAMES:
+            blocks_out.append(f"too few face frames analysed {when} "
+                              f"({_past(n, FACE_MIN_FRAMES, 0)}, need at least {FACE_MIN_FRAMES})")
+    for (when, _), r in zip(_WHEN, _pair(blocks, "det_rate")):
+        if r is not None and r < FACE_MIN_DET_RATE:
+            blocks_out.append(f"face found in only {_past(r, FACE_MIN_DET_RATE, 0, '%')} of "
+                              f"sampled frames {when} (need at least {FACE_MIN_DET_RATE:.0%})")
+    if frames[0] is not None and frames[1] is not None:
+        lo, hi = min(frames), max(frames)
+        if lo > 0 and hi / lo > FACE_FRAMES_RATIO:
+            warns.append(f"face frame counts differ a lot before vs after "
+                         f"({frames[0]:.0f} vs {frames[1]:.0f}), so compare with care")
+    for (when, i) in _WHEN:
+        tp = tps[i]
+        if isinstance(tp, dict) and tp.get("silent_speech_flag") is True:
+            warns.append(f"speech detected in the silent clip {when}, and "
+                         f"talking can distort brow/forehead readings")
+    return blocks_out, warns
+
+
+def _voice_qc(blocks, pre, post):
+    """Blocking reasons for the voice channel (pre/post = pitch values, may be None)."""
+    out = []
+    sr = _pair(blocks, "source_sample_rate_hz")
+    if sr[0] is not None and sr[1] is not None and abs(sr[0] - sr[1]) > 0.5:
+        out.append(f"different recording settings before and after "
+                   f"({_khz(sr[0])} vs {_khz(sr[1])} kHz)")
+    if pre is not None and post is not None and abs(post - pre) > VOICE_MAX_F0_JUMP + _EPS:
+        out.append(f"pitch jumped {_past(abs(post - pre), VOICE_MAX_F0_JUMP, 2)} semitones, "
+                   f"more than a plausible "
+                   f"calming change (limit {VOICE_MAX_F0_JUMP:g} semitones), so likely a "
+                   f"recording or pitch-tracking artefact")
+    dur = _pair(blocks, "duration_s")
+    for (when, _), d in zip(_WHEN, dur):
+        if d is not None and d < MIN_VOICE_S:
+            out.append(f"description clip too short {when} "
+                       f"({_secs(d, MIN_VOICE_S)}, need at least {MIN_VOICE_S:g} s)")
+    if dur[0] is not None and dur[1] is not None:
+        lo, hi = min(dur), max(dur)
+        if lo > 0 and hi / lo > VOICE_DUR_RATIO:
+            out.append(f"description clips differ a lot in length before vs after "
+                       f"({_secs(dur[0])} vs {_secs(dur[1])})")
+    return out
+
+
+# ───────────────────────────── channel scoring ─────────────────────────────
+
+def _score_channel(channel, b, p):
+    spec = CHANNELS[channel]
+    tps = (b, p)
+    blocks = (_block(b, channel), _block(p, channel))
+    pre, post = _pair(blocks, spec["key"])
+    delta = (post - pre) if (pre is not None and post is not None) else None
+    out = {"key": spec["key"], "label": spec["label"], "unit": spec["unit"],
+           "fmt": spec["fmt"], "pre": pre, "post": post, "delta": delta,
+           "band": spec["band"], "direction": spec["direction"],
+           "verdict": None, "reasons": []}
+    qc = []
+
+    if delta is None:
+        out["verdict"] = "missing"
+        out["reasons"] = _missing_reasons(channel, tps, blocks, pre, post)
+        return out, qc
+
+    if channel == "face":
+        blocking, warns = _face_qc(blocks, tps)
+    else:
+        blocking, warns = _voice_qc(blocks, pre, post), []
+    qc += [{"channel": channel, "severity": "blocks", "message": _sentence(m)} for m in blocking]
+    qc += [{"channel": channel, "severity": "warns", "message": _sentence(m)} for m in warns]
+
+    if blocking:
+        out["verdict"] = "not_evaluable"
+        out["reasons"] = blocking
+    elif channel == "face" and pre < FACE_FLOOR and post < FACE_FLOOR:
+        out["verdict"] = "at_floor"
+        out["reasons"] = [f"brow/forehead composite is below {FACE_FLOOR:g} both before and "
+                          f"after (heuristic floor): at rest there is almost no brow activity "
+                          f"to relax, so a change is not interpretable"]
+    else:
+        out["verdict"] = _verdict(delta, spec["band"], spec["direction"])
+    return out, qc
+
+
+def _descriptors(b, p, channels):
+    out = []
+    for d in DESCRIPTORS:
+        ch = d["channel"]
+        pre, post = _pair((_block(b, ch), _block(p, ch)), d["key"])
+        delta = (post - pre) if (pre is not None and post is not None) else None
+        beyond = None
+        # no band, a missing value, or an untrustworthy comparison → not assessable
+        if (d["band"] is not None and delta is not None
+                and channels[ch]["verdict"] not in ("not_evaluable", "missing")):
+            beyond = abs(delta) > d["band"] + _EPS
+        out.append({"key": d["key"], "channel": ch, "label": d["label"], "unit": d["unit"],
+                    "fmt": d["fmt"], "pre": pre, "post": post, "delta": delta,
+                    "band": d["band"], "beyond_noise": beyond})
+    return out
+
+
+def _headline(channel, c):
+    """One plain-English sentence for a scored channel."""
+    name = "Face" if channel == "face" else "Voice"
+    what = c["label"][0].lower() + c["label"][1:]
+    unit = _HEADLINE_UNIT[channel]
+    mag = _plain(c["fmt"])
+    v = c["verdict"]
+    if v == "missing":
+        why = "; ".join(c["reasons"]) or "no data"
+        return f"{name}: no result — {why}."
+    if v == "not_evaluable":
+        return f"{name}: not evaluable — {'; '.join(c['reasons'])}."
+    if v == "at_floor":
+        return f"{name}: {what} is at its floor at rest — not interpretable."
+    delta = c["delta"]
+    shown = mag.format(abs(delta))
+    if delta == 0 or not shown.strip("0."):   # prints as zero at this precision → "unchanged"
+        change = f"{what} unchanged"
+    else:
+        change = f"{what} {shown}{unit} {'higher' if delta > 0 else 'lower'}"
+    if v == "within_noise":
+        return (f"{name}: {change} — within measurement noise "
+                f"(±{mag.format(c['band'])}{unit}), no clear change.")
+    side = "toward calmer" if v == "toward" else "away from calmer"
+    return f"{name}: {change} — beyond measurement noise ({side})."
+
+
+# ───────────────────────────── public API ─────────────────────────────
+
+def timepoint_qc(entry, when: str = "before") -> list:
+    """The v2 blocking checks that ONE timepoint already fails on its own, as
+    [{"channel", "severity": "blocks", "message"}] — exactly score_v2's own messages for that
+    timepoint (same functions, same thresholds), with `when` ("before" / "after") in them:
+      face   fewer than FACE_MIN_FRAMES frames analysed; a face in under FACE_MIN_DET_RATE of the
+             sampled frames
+      voice  a description clip shorter than MIN_VOICE_S
+    A capture that fails one is not scored, whatever the other timepoint looks like. The pairwise
+    checks (recording settings, pitch jump, length / frame-count ratios) need both timepoints and
+    stay with score_v2. [] for a missing / errored channel (that has its own status)."""
+    i = 0 if when == "before" else 1
+    tps = (entry, None) if i == 0 else (None, entry)
+    out = []
+    for ch in _CHANNEL_ORDER:
+        blocks = (_block(entry, ch), None) if i == 0 else (None, _block(entry, ch))
+        if blocks[i] is None:
+            continue
+        msgs = _face_qc(blocks, tps)[0] if ch == "face" else _voice_qc(blocks, None, None)
+        out += [{"channel": ch, "severity": "blocks", "message": _sentence(m)} for m in msgs]
+    return out
+
+
+def score_v2(b, p) -> dict:
+    """Score one PRE→POST pair with the v2 rules.
+
+    `b` / `p` are the stored timepoint dicts exactly as app.py keeps them in
+    state["baseline"] / state["post"] (keys "face", "voice_stress", "face_status",
+    "voice_status", "silent_speech_flag", ...). Either may be None/{} (not captured).
+    Never raises on missing, NaN, error or old-format data. See the module docstring for
+    the returned structure and rules.
+    """
+    channels, qc = {}, []
+    for ch in _CHANNEL_ORDER:
+        channels[ch], ch_qc = _score_channel(ch, b, p)
+        qc += ch_qc
+    tally = {v: 0 for v in VERDICTS}
+    for ch in _CHANNEL_ORDER:
+        tally[channels[ch]["verdict"]] += 1
+    tally["of"] = len(_CHANNEL_ORDER)
+    return {
+        "scoring_version": SCORING_VERSION,
+        "channels": channels,
+        "descriptors": _descriptors(b, p, channels),
+        "tally": tally,
+        "headline": [_headline(ch, channels[ch]) for ch in _CHANNEL_ORDER],
+        "qc": qc,
+    }

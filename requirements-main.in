@@ -1,0 +1,28 @@
+# EASE main venv (.venv) — the DIRECT dependencies of the Gradio webapp (app.py) and the
+# main-venv helpers / tests (compare_app.py, make_figures.py, join_outcomes.py, test_*.py).
+# requirements-main.lock is compiled from this file (regenerate command in its header);
+# setup.sh / setup.ps1 install the LOCK, never this file.
+#
+# Face (OpenFace 3.0) and voice (openSMILE) run in .venv-face / .venv-outcomes. The legacy
+# in-process Py-Feat + wav2vec2 stack (py-feat, torch, torchvision, transformers, librosa,
+# sounddevice …) was removed 2026-10-27: nothing in .venv imports it any more, and
+# EASE_FACE_BACKEND=pyfeat now reports face status "backend error" unless py-feat is installed by hand.
+#
+# numpy / pandas / matplotlib / opencv-python stay on the versions the summer system ran with,
+# so the report / export arithmetic in app.py does not move with the gradio bump.
+#
+# Regenerate (uv keeps every pin already in the lock unless you add --upgrade-package NAME):
+#   uv pip compile requirements-main.in --python-platform x86_64-pc-windows-msvc \
+#       --python-version 3.11 --no-strip-markers --generate-hashes -o requirements-main.lock
+# then confirm BOTH study platforms still resolve, wheels only, every hash present:
+#   uv pip install --dry-run --no-build --require-hashes -r requirements-main.lock \
+#       --python-version 3.11 --python-platform x86_64-pc-windows-msvc --python <a 3.11 venv's python>
+#   (same with --python-platform aarch64-apple-darwin)
+# Resolved for Windows with its markers kept (colorama is Windows-only), not --universal: a
+# universal resolve also covers Python >= 3.12, where opencv-python needs numpy >= 1.26.
+gradio==6.30.0
+gradio-client==2.7.2      # the exact client gradio 6.30.0 requires
+opencv-python==4.11.0.86
+matplotlib==3.10.9
+numpy==1.23.5
+pandas==2.3.3

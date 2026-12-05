@@ -1,0 +1,226 @@
+/* EASE page shell — Calm-sage palette, loaded via demo.launch(css=…).
+
+   Hooks: rules target the ease-* elem_id / elem_classes set in app.build_ui(), or Gradio
+   *theme variables* (--text-md, --button-secondary-*, …), not Gradio-internal class names,
+   so a Gradio upgrade does not silently drop the styling. The few rules that must name a
+   Gradio element are marked [gradio].
+
+   Type: 16 px base, three heading sizes (28 / 20 / 17 px), sentence case, no italics for
+   notes, tabular numbers wherever results are shown. Max content width 1100 px. */
+
+/* ── Tokens ─────────────────────────────────────────────────────────────── */
+/* Declared on html:root so they out-rank the theme's own :root block; every var(--text-*)
+   the theme derives (body, inputs, labels, prose) follows the 16 px base. */
+html:root {
+  --text-xxs: 11px;
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 17px;
+  --text-xl: 20px;
+  --text-xxl: 28px;
+  --button-large-text-size: 16px;
+  --block-label-text-size: 14px;
+  --block-label-background-fill: #E1F5EE;
+  --block-label-text-color: #0C5A48;
+  --block-info-text-size: 14px;
+  --block-info-text-color: #5F5E5A;
+
+  --ease-ink: #2C2C2A;
+  --ease-muted: #5F5E5A;
+  --ease-sage: #0F6E56;
+  --ease-sage-deep: #085041;
+  --ease-sage-mid: #1D9E75;
+  --ease-sage-wash: #E1F5EE;
+  --ease-cream: #F1EFE8;
+  --ease-card: #FFFFFF;
+  --ease-sunk: #F7F5F0;
+  --ease-line: #D3D1C7;
+  --ease-line-soft: #E4E2DA;
+  --ease-amber: #8A5A14;
+  --ease-amber-dot: #C98A1E;
+  --ease-amber-wash: #FAF3E9;
+  --ease-dot-idle: #B4B2A9;
+  --ease-red: #A1301F;
+  --ease-red-dot: #C2412D;
+}
+
+/* ── Page base [gradio] ──────────────────────────────────────────────────── */
+/* Paint the whole page in the Calm-sage cream so there is no dark base layer behind the app
+   (the theme only colours the app container, leaving <body> dark — a dark flash on load and
+   a dark band on overscroll). */
+html, body, gradio-app, .gradio-container { background-color: #F1EFE8 !important; }
+/* Hide Gradio's footer ("Use via API / Built with Gradio / Settings") — noise for a local
+   research tool. */
+footer { display: none !important; }
+/* width: 100% so the column actually grows to the 1100 px cap (without it Gradio sizes the
+   container to its content, ~920 px on a 1280 px laptop). */
+.gradio-container { width: 100% !important; max-width: 1100px !important; margin: 0 auto !important; }
+
+/* ── Header ─────────────────────────────────────────────────────────────── */
+/* --block-padding: 0 drops gr.HTML's inner padding so the header lines up with the steps. */
+#ease-header { --block-padding: 0; padding: 12px 0 4px; }
+#ease-header h1 {
+  font-size: 28px; line-height: 1.2; font-weight: 650; letter-spacing: 0;
+  color: var(--ease-sage); margin: 0 0 8px;
+}
+#ease-header .ease-lede {
+  font-size: 16px; line-height: 1.5; color: var(--ease-ink); margin: 0 0 12px; max-width: 64ch;
+}
+#ease-header .ease-privacy {
+  display: inline-block; font-size: 14px; line-height: 1.4; color: var(--ease-sage-deep);
+  background: var(--ease-sage-wash); border-radius: 999px; padding: 4px 12px; margin: 0;
+}
+/* The installed version (or "dev"), quiet beside the title. */
+#ease-header .ease-version {
+  display: inline-block; font-size: 14px; font-weight: 400; color: var(--ease-muted);
+  margin-left: 8px; vertical-align: middle; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+
+/* ── Steps ──────────────────────────────────────────────────────────────── */
+#ease-step-participant, #ease-step-recordings, #ease-step-results {
+  --layout-gap: 12px;
+  border-top: 1px solid var(--ease-line);
+  padding-top: 24px;
+  margin-top: 12px;
+}
+.ease-step-title h2 {
+  font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: 0;
+  color: var(--ease-sage-deep); margin: 0; padding: 0; border: 0;
+}
+
+/* ── Before / after cards ───────────────────────────────────────────────── */
+/* The Row wraps its two min_width=320 columns, so the cards stack on a narrow window. */
+#ease-cards { --layout-gap: 16px; align-items: stretch; }
+#ease-card-before, #ease-card-after {
+  --layout-gap: 12px;
+  background: var(--ease-card);
+  border: 1px solid var(--ease-line);
+  border-radius: 12px;
+  padding: 16px;
+}
+.ease-card-title h3 {
+  font-size: 17px; line-height: 1.3; font-weight: 600; letter-spacing: 0;
+  color: var(--ease-ink); margin: 0; padding: 0;
+}
+/* Upload slots sit on the white card: give them a soft outline instead of a second card. */
+.ease-clip { border: 1px solid var(--ease-line-soft); border-radius: 8px; }
+
+/* One-line status under each Analyze button. Words carry the meaning; the dot only adds colour. */
+.ease-card-status { --block-padding: 0; }
+.ease-status {
+  display: flex; align-items: baseline; gap: 8px;
+  font-size: 14px; line-height: 1.45; color: var(--ease-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ease-status::before {
+  content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--ease-dot-idle); transform: translateY(-1px);
+}
+.ease-status--ok { color: var(--ease-sage-deep); font-weight: 600; }
+.ease-status--ok::before { background: var(--ease-sage-mid); }
+.ease-status--warn, .ease-status--stale { color: var(--ease-amber); }
+.ease-status--warn::before, .ease-status--stale::before { background: var(--ease-amber-dot); }
+/* Analyzed but NOT saved: never a tick — the strongest status on the page. */
+.ease-status--error { color: var(--ease-red); font-weight: 600; }
+.ease-status--error::before { background: var(--ease-red-dot); }
+
+/* do_analyze's per-card message: secondary detail, so smaller and quieter. */
+.ease-card-detail { font-size: 14px; line-height: 1.5; color: var(--ease-ink); }
+.ease-card-detail h3 { font-size: 16px; line-height: 1.35; margin: 4px 0 8px; }
+.ease-card-detail p, .ease-card-detail li { font-size: 14px; }
+
+/* ── Results ────────────────────────────────────────────────────────────── */
+#ease-results-actions { --layout-gap: 12px; align-items: center; }
+#ease-download {
+  --button-secondary-background-fill: var(--ease-card);
+  --button-secondary-border-color: var(--ease-line);
+  --button-secondary-text-color: var(--ease-sage-deep);
+}
+
+/* Small notes (CSV, reset). Plain, not italic. */
+.ease-note p, .ease-note { font-size: 14px; line-height: 1.5; color: var(--ease-muted); font-style: normal; margin: 0; }
+.ease-note em { font-style: normal; }
+
+/* Report area — hooks for the report/chart rebuild. */
+#ease-report-area {
+  --layout-gap: 16px;
+  background: var(--ease-card);
+  border: 1px solid var(--ease-line);
+  border-radius: 12px;
+  padding: 20px 24px;
+}
+.ease-report { font-variant-numeric: tabular-nums; line-height: 1.55; }
+.ease-report h2 {
+  font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: 0;
+  color: var(--ease-sage); margin: 0 0 12px; padding: 0; border: 0;
+}
+.ease-report h3 {
+  font-size: 17px; line-height: 1.35; font-weight: 600; letter-spacing: 0;
+  color: var(--ease-sage); margin: 20px 0 8px;
+}
+.ease-report h4 { font-size: 16px; font-weight: 600; margin: 16px 0 6px; color: var(--ease-ink); }
+.ease-report table { border-collapse: collapse; width: 100%; margin: 8px 0 12px; }
+.ease-report th, .ease-report td {
+  padding: 6px 10px; border: 0; border-bottom: 1px solid var(--ease-line-soft);
+  text-align: left; vertical-align: top;
+}
+.ease-report th { color: var(--ease-sage-deep); font-weight: 600; border-bottom-color: var(--ease-line); }
+.ease-report td { font-variant-numeric: tabular-nums; }
+.ease-report em { font-style: normal; color: var(--ease-muted); }
+.ease-report blockquote {
+  background: var(--ease-amber-wash); border-left: 4px solid var(--ease-sage-mid); border-radius: 0;
+  padding: 8px 12px; color: var(--ease-ink); margin: 8px 0;
+}
+.ease-report details {
+  background: var(--ease-sunk); border: 1px solid var(--ease-line); border-radius: 8px;
+  padding: 8px 12px; margin: 8px 0;
+}
+.ease-report hr { border: 0; border-top: 1px solid var(--ease-line-soft); margin: 16px 0; }
+
+/* Reset: quiet and set apart from the report actions. */
+#ease-reset-row {
+  --layout-gap: 16px;
+  align-items: center;
+  border-top: 1px dashed var(--ease-line);
+  padding-top: 16px;
+  margin-top: 8px;
+}
+#ease-reset {
+  --button-secondary-background-fill: transparent;
+  --button-secondary-background-fill-hover: var(--ease-amber-wash);
+  --button-secondary-border-color: var(--ease-line);
+  --button-secondary-border-color-hover: var(--ease-amber-dot);
+  --button-secondary-text-color: var(--ease-muted);
+  --button-secondary-text-color-hover: var(--ease-amber);
+}
+
+/* ── How this works · About this install ────────────────────────────────── */
+#ease-how, #ease-about {
+  --block-title-text-size: 17px;
+  margin-top: 24px;
+  background: var(--ease-card);
+  border: 1px solid var(--ease-line);
+  border-radius: 12px;
+}
+#ease-about { margin-top: 12px; }
+.ease-about-body { --block-padding: 0; }
+.ease-about-list {
+  display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 4px 0 12px;
+  font-size: 16px; line-height: 1.5; color: var(--ease-ink);
+}
+.ease-about-list dt { color: var(--ease-muted); margin: 0; }
+.ease-about-list dd { margin: 0; font-variant-numeric: tabular-nums; }
+.ease-about-note { font-size: 14px; line-height: 1.5; color: var(--ease-muted); margin: 0; max-width: 80ch; }
+.ease-how-body { font-size: 16px; line-height: 1.6; color: var(--ease-ink); max-width: 80ch; }
+.ease-how-body p, .ease-how-body li { font-size: 16px; }
+.ease-how-body ul { list-style: disc outside; padding-left: 22px; margin: 8px 0 12px; }
+.ease-how-body li { margin: 6px 0; }
+.ease-how-body a { color: var(--ease-sage); }
+
+/* ── Narrow windows ─────────────────────────────────────────────────────── */
+@media (max-width: 640px) {
+  #ease-header h1 { font-size: 24px; }
+  #ease-card-before, #ease-card-after { padding: 12px; }
+  #ease-report-area { padding: 16px; }
+}

@@ -1,0 +1,70 @@
+# virtualenvs (large; rebuilt from requirements-*.lock)
+.venv/
+.venv-outcomes/
+.venv-text/
+.venv-face/
+# rollback copy kept beside a rebuilt venv (e.g. .venv-old-2026-10-27 — the pre-slimming main venv)
+.venv-old-*
+
+# participant data + temp media (PHI — never commit / never migrate)
+runs/
+_webapp_tmp/
+_gradio_tmp/
+_stage_tmp/
+_exports/
+compare_runs.csv
+compare_runs.csv.bak
+*.mp4
+*.webm
+*.mov
+*.m4a
+
+# model weights (downloaded; large)
+weights/
+*.pth
+*.onnx
+
+# python
+__pycache__/
+*.pyc
+.DS_Store
+
+# generated outputs
+ease_merged.csv
+# make_figures.py's default output: participant-level figures + SUMMARY.txt (never commit / never ship)
+figures/
+*_results.csv
+voice_features.csv
+text_emotion.csv
+selfreport_scores*.csv
+# release zips (make_release.py --out dist)
+dist/
+
+# OASIS image-description task: don't bundle the images (provide per license/IRB)
+assets/oasis/*
+!assets/oasis/README.md
+
+# OASIS selection ratings — study documentation, kept local (license caution)
+docs/oasis_selection.csv
+.gstack/
+golden/reference_local.json
+
+# same paths when they are SYMLINKS (parallel git worktrees link the shared venvs/weights)
+.venv
+.venv-face
+.venv-outcomes
+.venv-text
+weights
+
+# agent worktrees (parallel jobs; each is its own checkout)
+.claude/worktrees/
+
+# MediaPipe face_landmarker.task (downloaded by face_geometry.py --download; SHA-256 pinned there
+# and in weights.sha256). Ships in the migration bundle like weights/; never committed.
+weights_mp/
+# same path when it is a SYMLINK (parallel git worktrees link the shared model)
+weights_mp
+
+# Full research briefing (unpublished paper, funding, conflicts of interest): kept on Kerun's Mac
+# only, never in the public repository.
+EASE_SYSTEM_OVERVIEW.md

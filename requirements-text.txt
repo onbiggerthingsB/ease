@@ -1,0 +1,25 @@
+# EASE linguistic-emotion module — text_emotion.py
+#
+# Analyzes the WORDS of the recorded speech (transcribe → emotion), distinct from
+# the prosody/acoustics covered by wav2vec2 (voice emotion) and voice_features.py
+# (openSMILE). Installed in its OWN virtual environment (.venv-text) to keep
+# torch + transformers (latest) away from:
+#   - .venv          (py-feat pins torch 2.4.1 / numpy 1.23.5)
+#   - .venv-outcomes (mediapipe / opensmile / neurokit2, numpy 1.26.4)
+# Each stack is mutually incompatible, so isolation avoids breaking the others.
+#
+# Create + install:
+#     uv venv --python 3.11 .venv-text
+#     VIRTUAL_ENV=.venv-text uv pip install -r requirements-text.txt
+# Run:
+#     .venv-text/bin/python text_emotion.py pre.wav post.wav --participant P001
+#
+# First run downloads whisper-base (~140MB) and the emotion model (~330MB), then
+# inference is fully offline / on-device. NRCLex pulls NLTK tokenizer data on
+# first use (handled automatically in the module).
+
+faster-whisper
+transformers
+torch
+nrclex
+pandas
