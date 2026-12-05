@@ -1663,7 +1663,7 @@ def main() -> int:
         check("start → the app's own output goes to the per-user folder, not the shared logs",
               lap.local / "EASE" in log_path.parents, log_path)
         check("start → Edge app window opened on the app URL with the per-user Edge profile",
-              windows == [(f"http://127.0.0.1:{PORT}", lap.local / "EASE" / "edge")], windows)
+              windows == [(f"http://127.0.0.1:{PORT}/?__theme=light", lap.local / "EASE" / "edge")], windows)
         check("start → the server is stopped when the window closes", server.terminated or server.killed)
         check("start holds a 'running' lock while the app starts and runs (update / rollback see it), "
               "and gives it back when EASE stops",
@@ -1747,7 +1747,7 @@ def main() -> int:
             flag.unlink()
         check("start with use-default-browser.txt in the root → the default browser, no Edge app window; "
               "'keep this window open' + 'close this window to stop EASE'",
-              rc == 0 and not edge_used and opened == [f"http://127.0.0.1:{PORT}"] and MSG.KEEP_OPEN in out
+              rc == 0 and not edge_used and opened == [f"http://127.0.0.1:{PORT}/?__theme=light"] and MSG.KEEP_OPEN in out
               and MSG.CLOSE_TO_STOP in out, out[-600:])
 
         # a second "Start EASE" while this account's EASE is still analysing (its window was closed

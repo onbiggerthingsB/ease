@@ -217,6 +217,9 @@ EASE_THEME = gr.themes.Soft(
     body_background_fill="#F1EFE8",
     block_background_fill="#FFFFFF",
     button_primary_text_color="#FFFFFF",
+    # the named properties only (Gradio's default animates `all`); transform for the press below
+    button_transition=("background-color 160ms ease, border-color 160ms ease, color 160ms ease, "
+                       "transform 160ms cubic-bezier(0.23, 1, 0.32, 1)"),
 )
 _EASE_CSS = (HERE / "static" / "ease.css").read_text(encoding="utf-8")
 # The Calm-sage palette is designed for light mode (warm page + matplotlib facecolor).

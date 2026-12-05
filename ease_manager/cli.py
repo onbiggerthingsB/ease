@@ -1872,14 +1872,18 @@ def _start(ctx: Ctx, p: layout.Paths, current: str) -> int:
             template = MSG.START_FAILED if ready == "exited" else MSG.START_SLOW
             raise Refused(template.format(log=app_log, seconds=int(PORT_WAIT_S)))
         url = f"http://127.0.0.1:{port}"
+        # The page forces its light theme by redirecting to ?__theme=light; opening that address
+        # directly saves the second page load on every start (the redirect stays as a fallback).
+        # Messages keep the plain address.
+        open_url = f"{url}/?__theme=light"
         if os.environ.get("EASE_NO_BROWSER") == "1":
             _say(MSG.RUNNING_NO_BROWSER.format(url=url))
             server.wait()
         else:
-            window = None if _default_browser(p) else winsys.open_app_window(url, udir / "edge", ctx.runner)
+            window = None if _default_browser(p) else winsys.open_app_window(open_url, udir / "edge", ctx.runner)
             if window is None:
                 with contextlib.suppress(Exception):
-                    webbrowser.open(url)
+                    webbrowser.open(open_url)
                 _say(MSG.OPEN_IN_BROWSER.format(url=url))
                 _say(MSG.KEEP_OPEN)
                 _say(MSG.CLOSE_TO_STOP)

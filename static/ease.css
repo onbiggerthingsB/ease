@@ -43,6 +43,9 @@ html:root {
   --ease-dot-idle: #B4B2A9;
   --ease-red: #A1301F;
   --ease-red-dot: #C2412D;
+
+  /* One strong ease-out for the few things that move: a press, a fade-in. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 /* ── Page base [gradio] ──────────────────────────────────────────────────── */
@@ -112,6 +115,10 @@ footer { display: none !important; }
   display: flex; align-items: baseline; gap: 8px;
   font-size: 14px; line-height: 1.45; color: var(--ease-muted);
   font-variant-numeric: tabular-nums;
+  /* gr.HTML re-creates this element on every update: a short fade makes a new "Analyzed ✓" or
+     "re-record" line noticeable. Opacity only — the line never moves. */
+  transition: opacity 200ms var(--ease-out);
+  @starting-style { opacity: 0; }
 }
 .ease-status::before {
   content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%;
@@ -151,6 +158,12 @@ footer { display: none !important; }
   padding: 20px 24px;
 }
 .ease-report { font-variant-numeric: tabular-nums; line-height: 1.55; }
+/* gr.Markdown rebuilds its content (.md's children) on every update: one short fade so a long
+   report does not appear in a single frame. Opacity only, all at once — no stagger, no movement. */
+.ease-report .md > * {
+  transition: opacity 250ms var(--ease-out);
+  @starting-style { opacity: 0; }
+}
 .ease-report h2 {
   font-size: 20px; line-height: 1.3; font-weight: 600; letter-spacing: 0;
   color: var(--ease-sage); margin: 0 0 12px; padding: 0; border: 0;
@@ -188,12 +201,30 @@ footer { display: none !important; }
 }
 #ease-reset {
   --button-secondary-background-fill: transparent;
-  --button-secondary-background-fill-hover: var(--ease-amber-wash);
+  --button-secondary-background-fill-hover: transparent;
   --button-secondary-border-color: var(--ease-line);
-  --button-secondary-border-color-hover: var(--ease-amber-dot);
+  --button-secondary-border-color-hover: var(--ease-line);
   --button-secondary-text-color: var(--ease-muted);
-  --button-secondary-text-color-hover: var(--ease-amber);
+  --button-secondary-text-color-hover: var(--ease-muted);
 }
+/* The amber "careful" hover only where there is a real pointer: on a touchscreen a tap would
+   leave it stuck amber, which reads as armed. */
+@media (hover: hover) and (pointer: fine) {
+  #ease-reset {
+    --button-secondary-background-fill-hover: var(--ease-amber-wash);
+    --button-secondary-border-color-hover: var(--ease-amber-dot);
+    --button-secondary-text-color-hover: var(--ease-amber);
+  }
+}
+
+/* ── Press feedback ─────────────────────────────────────────────────────── */
+/* Analyze starts a long job: an instant press response confirms the click and discourages a
+   second one. The theme's button_transition (app.py) carries the transform. Named buttons only —
+   the upload drop zones are <button>s too, and a big area should not shrink. The wide Analyze
+   buttons press a little less, so their edges move about as far as a small button's. */
+.ease-analyze:active:not(:disabled) { transform: scale(0.98); }
+#ease-generate:active:not(:disabled), #ease-download:active:not(:disabled),
+#ease-reset:active:not(:disabled) { transform: scale(0.97); }
 
 /* ── How this works · About this install ────────────────────────────────── */
 #ease-how, #ease-about {
@@ -217,6 +248,14 @@ footer { display: none !important; }
 .ease-how-body ul { list-style: disc outside; padding-left: 22px; margin: 8px 0 12px; }
 .ease-how-body li { margin: 6px 0; }
 .ease-how-body a { color: var(--ease-sage); }
+
+/* ── Reduced motion ─────────────────────────────────────────────────────── */
+/* Gentler, not none: no scaling on press; the short opacity fades stay. */
+@media (prefers-reduced-motion: reduce) {
+  .ease-analyze:active, #ease-generate:active, #ease-download:active, #ease-reset:active {
+    transform: none;
+  }
+}
 
 /* ── Narrow windows ─────────────────────────────────────────────────────── */
 @media (max-width: 640px) {
