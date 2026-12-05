@@ -137,7 +137,7 @@ channel shows as n/a; it is never read from the other clip.
   loudness and voice quality.
 
 **How the change is scored.** One marker per channel is scored: the brow/forehead composite for
-the face and pitch for the voice, lower = calmer, each against a heuristic noise band. A channel
+the face and pitch for the voice, lower = calmer, each against a rule-of-thumb band. A channel
 whose before/after pair fails a quality check is shown but not scored. The other features are
 described, never counted.
 
@@ -168,6 +168,7 @@ _VOICE_STATUS_WORDS = {
     "no clip": "voice: no description clip",
     "no audio": "voice: no audio in the description clip",
     "backend error": "voice: voice engine error",
+    "no voiced speech": "voice: no speech heard in the description clip — check the microphone",
 }
 
 

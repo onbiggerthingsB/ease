@@ -700,7 +700,11 @@ def qc_notes(b, p) -> list:
             add("voice_sr_mismatch", "voice", "pre/post",
                 f"different recording settings pre vs post: {rb / 1000:g} vs {rp / 1000:g} kHz")
         f0b, f0p = _num(vb.get("F0_mean_semitone")), _num(vp.get("F0_mean_semitone"))
-        if f0b is not None and f0p is not None and abs(f0p - f0b) > QC_F0_JUMP_ST:
+        # a clip with no voiced speech has no pitch (older runs stored it as 0.0): that is the
+        # "no voiced speech" check's job, not an implausible pitch change
+        voiced = not (vb.get("no_voiced_speech") or vp.get("no_voiced_speech"))
+        if (voiced and f0b is not None and f0p is not None and f0b > 0 and f0p > 0
+                and abs(f0p - f0b) > QC_F0_JUMP_ST):
             add("voice_f0_jump", "voice", "pre/post",
                 f"implausibly large pitch change ({f0p - f0b:+.1f} st) — check recording")
     return notes
@@ -711,7 +715,7 @@ def _convergence_signals(b, p):
 
     Returns a list of dicts, one per measure, each with: label, tier, kind, direction
     (+1 → higher=relaxed, -1 → lower=relaxed), b/p/delta (native), unit, fmt, noise
-    (native half-width of the 'within measurement noise' band), status
+    (native half-width of the rule-of-thumb band), status
     (green/gray/amber/na), and an optional note. These are the exploratory face/voice
     convergence signals (the only channels in this tool).
     """
@@ -1254,7 +1258,22 @@ EXPORT_ADDED_COLS = (EXPORT_FACE_COLS_ADDED + EXPORT_VOICE_COLS_ADDED + ["pipeli
 # exactly as report_view does, so a group analysis can leave out a pair the report did not score.
 import v2_export  # noqa: E402 (stdlib only; shared with join_outcomes)
 EXPORT_V2_COLS = list(v2_export.V2_COLS)
-EXPORT_COLS = EXPORT_META_COLS + EXPORT_FACE_COLS + EXPORT_VOICE_COLS + EXPORT_ADDED_COLS + EXPORT_V2_COLS
+# Added 2026-12 (audit fixes) — the recording-quality values the new checks read, appended after the
+# v2 columns: silent-clip length and the share of face frames at (or past) the picture's edge from
+# the face bridge, MediaPipe frames that could not be read, and the seconds of voiced speech in the
+# description clip (read the way scoring reads it, so older runs get it too) plus the no-voicing
+# flag. Blank when a run predates the value.
+EXPORT_QC_VALUE_COLS = {   # column → (block, key)
+    "face_duration_s": ("face", "duration_s"),
+    "face_box_edge_frac": ("face", "face_box_edge_frac"),
+    "face_box_off_frame_frac": ("face", "face_box_off_frame_frac"),
+    "mp_frame_errors": ("face", "mp_frame_errors"),
+    "voiced_s": ("voice", "voiced_s"),
+    "no_voiced_speech": ("voice", "no_voiced_speech"),
+}
+EXPORT_QC_VALUE_NUMERIC = [c for c in EXPORT_QC_VALUE_COLS if c != "no_voiced_speech"]
+EXPORT_COLS = (EXPORT_META_COLS + EXPORT_FACE_COLS + EXPORT_VOICE_COLS + EXPORT_ADDED_COLS + EXPORT_V2_COLS
+               + list(EXPORT_QC_VALUE_COLS))
 # CSV exports: <EASE_DATA_DIR>/exports under the launcher, else the project-local _exports/.
 # Gradio serves a file a handler returns (the Download CSV button) only from its upload folder,
 # the working directory, the system temp folder (here STAGE_TMP) or launch(allowed_paths=…). Under
@@ -1291,6 +1310,12 @@ def _export_row(entry: dict, timepoint: str) -> dict:
         row[c] = face.get(c)
     prov = entry.get("provenance")
     row["pipeline_epoch"] = prov.get("pipeline_epoch") if isinstance(prov, dict) else None
+    for c, (blk, key) in EXPORT_QC_VALUE_COLS.items():
+        row[c] = (face if blk == "face" else voice).get(key)
+    if voice:   # voiced time as scoring reads it; the flag is blank when that can't be told
+        vs = scoring._voiced_s(voice)
+        row["voiced_s"] = vs
+        row["no_voiced_speech"] = None if vs is None else vs == 0
     return row
 
 
@@ -1326,7 +1351,7 @@ def export_csv(state):
             for c in EXPORT_FACE_COLS + EXPORT_VOICE_COLS:
                 bv, pv = _num(pre_row.get(c)), _num(post_row.get(c))
                 drow[c] = round(pv - bv, 4) if (bv is not None and pv is not None) else ""
-            for c in EXPORT_FACE_COLS_ADDED + EXPORT_VOICE_COLS_ADDED + EXPORT_MP_NUMERIC:
+            for c in EXPORT_FACE_COLS_ADDED + EXPORT_VOICE_COLS_ADDED + EXPORT_MP_NUMERIC + EXPORT_QC_VALUE_NUMERIC:
                 bv, pv = _num(pre_row.get(c)), _num(post_row.get(c))
                 drow[c] = round(pv - bv, 4) if (bv is not None and pv is not None) else ""
             if pre_row["pipeline_epoch"] == post_row["pipeline_epoch"]:
@@ -1724,6 +1749,17 @@ def _fmt_change(d, fmt, unit=""):
     return "—" if d is None else fmt.format(d) + unit
 
 
+def _fmt_headline_change(c):
+    """A scored channel's change. Past the band it gets the extra digits scoring._past adds, so
+    a −0.503 st change never prints as "−0.50" beside a ±0.5 st band and an "away/toward" verdict."""
+    d = _num(c.get("delta"))
+    band = _num(c.get("band"))
+    if d is None or not band or c.get("verdict") not in ("toward", "away"):
+        return _fmt_change(d, c["fmt"], c["unit"])
+    decimals = len(c["fmt"].replace("+", "").format(0.0).partition(".")[2])
+    return ("+" if d > 0 else "-") + scoring._past(abs(d), band, decimals) + c["unit"]
+
+
 def _main_table_md(s2) -> str:
     """ONE table: the two scored headline markers, then descriptive-only rows. No Tier column —
     'exploratory' is said once, under the table."""
@@ -1731,7 +1767,7 @@ def _main_table_md(s2) -> str:
     for ch in ("face", "voice"):
         c = s2["channels"][ch]
         out += (f"| {c['label']} | {_fmt_value(c['pre'], c['fmt'], c['unit'])} | "
-                f"{_fmt_value(c['post'], c['fmt'], c['unit'])} | {_fmt_change(c['delta'], c['fmt'], c['unit'])} | "
+                f"{_fmt_value(c['post'], c['fmt'], c['unit'])} | {_fmt_headline_change(c)} | "
                 f"{_V2_VERDICT_WORDS.get(c['verdict'], c['verdict'])} |\n")
     for d in s2["descriptors"]:
         if d["key"] in REPORT_TABLE_DESCRIPTORS:
@@ -1739,7 +1775,7 @@ def _main_table_md(s2) -> str:
                     f"{_fmt_value(d['post'], d['fmt'], d['unit'])} | {_fmt_change(d['delta'], d['fmt'], d['unit'])} | "
                     f"descriptive only |\n")
     out += ("\nAll of these markers are exploratory. Only the first two rows are scored — one per channel, "
-            "against a heuristic noise band (lower = calmer); the others are descriptive only.\n\n")
+            "against a rule-of-thumb band (lower = calmer); the others are descriptive only.\n\n")
     return out
 
 
@@ -1841,12 +1877,16 @@ def _qc_numbers_md(b, p, s2) -> str:
            f"| Face found in | {pct(fb.get('det_rate'))} | {pct(fp.get('det_rate'))} |\n"
            f"| Speech heard in the silent clip | {'yes' if b.get('silent_speech_flag') else 'no'} | "
            f"{'yes' if p.get('silent_speech_flag') else 'no'} |\n"
+           f"| Silent clip length | {secs(fb.get('duration_s'))} | {secs(fp.get('duration_s'))} |\n"
+           f"| Face at the picture's edge | {pct(fb.get('face_box_edge_frac'))} | {pct(fp.get('face_box_edge_frac'))} |\n"
            f"| Description clip length | {secs(vb.get('duration_s'))} | {secs(vp.get('duration_s'))} |\n"
+           f"| Voiced speech in it | {secs(scoring._voiced_s(vb) if vb else None)} | "
+           f"{secs(scoring._voiced_s(vp) if vp else None)} |\n"
            f"| Recording sample rate | {khz(vb.get('source_sample_rate_hz'))} | {khz(vp.get('source_sample_rate_hz'))} |\n"
            f"| Channel status | face {b.get('face_status') or '—'} · voice {b.get('voice_status') or '—'} | "
            f"face {p.get('face_status') or '—'} · voice {p.get('voice_status') or '—'} |\n\n")
     out += (f"Scored against: brow/forehead composite ±{scoring.CHANNELS['face']['band']:g} and pitch "
-            f"±{scoring.CHANNELS['voice']['band']:g} semitones (heuristic noise bands, no established MDC); the face "
+            f"±{scoring.CHANNELS['voice']['band']:g} semitones (rule-of-thumb bands, not established measurement-noise limits); the face "
             f"is \"at floor\" when the composite is below {scoring.FACE_FLOOR:g} before and after (heuristic). "
             f"A channel is not scored when its pair fails a quality check (fewer than {scoring.FACE_MIN_FRAMES} "
             f"face frames or a face in under {scoring.FACE_MIN_DET_RATE:.0%} of frames; different recording "

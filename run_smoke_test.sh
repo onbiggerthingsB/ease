@@ -66,6 +66,7 @@ run "test_join_outcomes.py (.venv-outcomes)"                  $PY_OUT test_join_
 run "test_selfreport_scores.py (.venv-outcomes)"              $PY_OUT test_selfreport_scores.py
 run "test_voice_features_synthetic.py (.venv-outcomes)"       $PY_OUT test_voice_features_synthetic.py
 run "test_outcomes_bridge.py — voice-acoustics bridge (.venv-outcomes)"        $PY_OUT test_outcomes_bridge.py
+run "test_voice_sr.py — 16 kHz pin, voiced time, muted 48 kHz clip (.venv-outcomes)" $PY_OUT test_voice_sr.py
 run "test_scoring.py — v2 scoring (one vote per channel) + app drift guard (.venv)" $PY test_scoring.py
 run "test_report_chart.py — honest change chart: rows, figure, pixels (.venv)" $PY test_report_chart.py
 run "test_report.py (.venv)"                                  $PY test_report.py
@@ -73,6 +74,8 @@ run "test_routing.py — clip→channel wiring (.venv)"           $PY test_routi
 run "test_review_fixes.py — codex-review fixes (.venv)"       $PY test_review_fixes.py
 run "test_review2_fixes.py — 2nd-review fixes (.venv)"        $PY test_review2_fixes.py
 run "test_export.py — de-identified CSV export (.venv)"       $PY test_export.py
+run "test_offline_fixes.py — offline review fixes, duplicate self-report rows (.venv)" $PY test_offline_fixes.py
+run "test_compare.py — local vs Zoom capture comparison (.venv)" $PY test_compare.py
 run "test_provenance_qc.py — provenance block + QC notes (.venv)" $PY test_provenance_qc.py
 run "test_temp_cleanup.py — face-bridge temp dir + launch sweep (.venv)" $PY test_temp_cleanup.py
 run "test_unicode_paths.py — clip under a non-ASCII folder: UTF-8 decoding, unopenable clip = backend error (.venv)" $PY test_unicode_paths.py

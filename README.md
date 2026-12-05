@@ -118,7 +118,7 @@ Workflow:
 5. **Upload the post pair** and click **Analyze post**.
 6. Click **Generate report** → the before → after report (scoring v2, `scoring.py`): one
    scored marker per channel — the brow/forehead composite (face) and pitch (voice), lower =
-   calmer, each against a heuristic noise band, not scored when the pair fails a quality check —
+   calmer, each against a rule-of-thumb band, not scored when the pair fails a quality check —
    with the other features described but never counted, the change chart (`report_chart.py`)
    and a closed details section (incl. the exploratory MediaPipe brow geometry and the previous
    v1 tally for comparison). **Download CSV** gives the de-identified rows.

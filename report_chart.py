@@ -10,7 +10,8 @@ Renders the dict returned by ``scoring.score_v2(b, p)`` as ONE aligned dot plot:
                    They are drawn neutrally (grey, hollow diamonds), un-normalised
                    (x = delta / band, right = increased) and labelled "two-sided".
 
-The x unit is "measurement-noise bands": |x| <= 1 is shaded as within measurement noise,
+The x unit is the marker's rule-of-thumb band (not a validated measurement-noise limit):
+|x| <= 1 is shaded as "within noise" (the verdict name),
 x = 0 is drawn, and anything beyond +/-4 bands is pinned to the edge with an arrowhead and
 the true size printed in its label. Every plotted point carries its native change as text
 (e.g. "-1.20 st"). Rows that cannot be plotted get grey text instead of a point:
@@ -395,7 +396,7 @@ def build_figure(score: dict) -> Figure:
         cursor += h + TICKS_H
 
     fig.text((PLOT_X0 + PLOT_W / 2) / FIG_W, 1 - (cursor + XLABEL_H * 0.35) / fig_h,
-             "Change ÷ noise band  ·  shaded ±1 band = within measurement noise",
+             "Change ÷ rule-of-thumb band  ·  shaded ±1 band = within the band (not a validated noise limit)",
              ha="center", va="center", fontsize=FS, color=INK_2, family=FONT)
     cursor += XLABEL_H
 
@@ -405,7 +406,7 @@ def build_figure(score: dict) -> Figure:
         Line2D([], [], marker=">", markerfacecolor=TOWARD, label="Toward calmer", **ring),
         Line2D([], [], marker="o", markerfacecolor=NEUTRAL, label="Within noise", **ring),
         Line2D([], [], marker="<", markerfacecolor=AWAY, label="Away from calmer", **ring),
-        Patch(facecolor=NOISE_FILL, edgecolor="none", label="Noise band"),
+        Patch(facecolor=NOISE_FILL, edgecolor="none", label="Rule-of-thumb band"),
     ]
     if descs:
         handles.append(Line2D([], [], linestyle="none", marker="D", markersize=MARKER_SIZE,

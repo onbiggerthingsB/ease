@@ -325,6 +325,28 @@ def main() -> int:
     checks.append(("marker_meta: moved_toward_calm removed (no caller; it had no noise band)",
                    not hasattr(MM, "moved_toward_calm")))
 
+    # ── audit leftovers (2026-12) ──
+    c_away = {"delta": -0.503, "band": 0.5, "verdict": "toward", "fmt": "{:+.2f}", "unit": " st"}
+    checks.append(("main table: a change just past the band keeps its digits (-0.503 st, not -0.50)",
+                   app._fmt_headline_change(c_away) == "-0.503 st"
+                   and app._fmt_headline_change(dict(c_away, delta=-0.2, verdict="within_noise")) == "-0.20 st"
+                   and app._fmt_headline_change(dict(c_away, delta=None)) == "—"))
+    vb_ok = {"F0_mean_semitone": 30.0, "duration_s": 30.0}
+    vb_muted = {"F0_mean_semitone": 0.0, "duration_s": 30.0}          # an older muted clip
+    codes = lambda b, p: {n["code"] for n in app.qc_notes({"voice_stress": b}, {"voice_stress": p})}
+    checks.append(("pitch-jump note not raised when one clip has no voiced speech (old 0.0 pitch / flag)",
+                   "voice_f0_jump" not in codes(vb_ok, vb_muted)
+                   and "voice_f0_jump" not in codes(vb_ok, dict(vb_ok, F0_mean_semitone=40.0,
+                                                                  no_voiced_speech=True))
+                   and "voice_f0_jump" in codes(vb_ok, dict(vb_ok, F0_mean_semitone=40.0))))
+    import ui_shell
+    checks.append(("status line has plain words for 'no voiced speech'",
+                   "microphone" in ui_shell._VOICE_STATUS_WORDS.get("no voiced speech", "")))
+    h_q, _chart_q, b_q = app.report_view(_state(), show_details=True)
+    md_q = h_q + b_q
+    checks.append(("report text never says 'heuristic noise band' or 'measurement noise'",
+                   "heuristic noise band" not in md_q and "measurement noise" not in md_q))
+
     print("── before → after report (scoring v2) ──")
     for name, passed in checks:
         print(f"  {'✓' if passed else '✗ FAIL'} {name}")

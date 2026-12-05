@@ -259,7 +259,7 @@ def fig_effect_direction(pairs, participants):
     ax.set_xticklabels(["all moved away", "split / within noise", "all toward calmer"], fontsize=8.5, color=INK)
     for spine in ("top", "right", "left"):
         ax.spines[spine].set_visible(False)
-    ax.set_title("Did each headline marker move toward 'calmer', beyond measurement noise?",
+    ax.set_title("Did each headline marker move toward 'calmer', past its rule-of-thumb band?",
                  fontsize=12, fontweight="bold", color=GREEN, loc="center", pad=14)
     ax.text(0.5, -0.2, "Each dot = (toward − away) ÷ scored pairs; within-noise pairs count as neither. "
             "Direction only, not effect size. Descriptors are never counted.",
@@ -334,7 +334,7 @@ def write_summary(pairs, scores, out_dir, estimation_done, min_n=12):
         lines.append("participant's pre AND post, then re-run this.")
     else:
         lines.append("Headline markers — one per channel, the ONLY things counted (judged against a")
-        lines.append("heuristic noise band; within-noise pairs are neither toward nor away):")
+        lines.append("rule-of-thumb band; within-noise pairs are neither toward nor away):")
         lines.append("")
         counts = headline_counts(pairs)
         for key, label, unit, headline, direction in _specs():
@@ -369,7 +369,7 @@ def write_summary(pairs, scores, out_dir, estimation_done, min_n=12):
     lines.append("Honest caveats (important for the write-up)")
     lines.append("-" * 60)
     lines.append("  - These face/voice markers are EXPLORATORY — interpret the change descriptively")
-    lines.append("    (noise bands are heuristic; there are no established clinical thresholds).")
+    lines.append("    (the bands are rules of thumb; there are no established clinical thresholds).")
     lines.append("  - This is a single-arm before/after design: a change could also reflect")
     lines.append("    practice, expectancy, or regression to the mean — not only the massage.")
     if not estimation_done:

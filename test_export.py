@@ -32,6 +32,9 @@ MP_EXPORT_COLS = ["mp_brow_down", "mp_brow_inner_up", "mp_inner_brow_dist_iod", 
                   "mp_n_frames", "mp_n_sampled", "mp_detect_rate", "mp_error"]
 # The in-app report's scoring-v2 decisions (Δ row only) — appended after the MediaPipe columns.
 V2_EXPORT_COLS = ["scoring_version", "face_v2_verdict", "voice_v2_verdict", "v2_qc_blocks", "v2_qc_warnings"]
+# 2026-12 audit fixes: the recording-quality values behind the new checks — appended after v2.
+QC_VALUE_EXPORT_COLS = ["face_duration_s", "face_box_edge_frac", "face_box_off_frame_frac",
+                        "mp_frame_errors", "voiced_s", "no_voiced_speech"]
 
 
 def _entry(pid, fs, f0, dur):
@@ -236,10 +239,27 @@ def main() -> int:
     # ── 2026-10 additions: APPENDED after every old column, never reordered ───────────
     checks.append(("old columns unchanged, same order, at the front",
                    app.EXPORT_COLS[:len(OLD_EXPORT_COLS)] == OLD_EXPORT_COLS))
-    checks.append(("new columns appended at the end, in order (2026-10 QC, MediaPipe, then v2)",
-                   app.EXPORT_COLS[len(OLD_EXPORT_COLS):] == ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS))
+    checks.append(("new columns appended at the end, in order (2026-10 QC, MediaPipe, v2, then 2026-12 QC values)",
+                   app.EXPORT_COLS[len(OLD_EXPORT_COLS):] == ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS + QC_VALUE_EXPORT_COLS))
     checks.append(("CSV header == old whitelist + appended columns",
-                   list(header) == OLD_EXPORT_COLS + ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS))
+                   list(header) == OLD_EXPORT_COLS + ADDED_EXPORT_COLS + MP_EXPORT_COLS + V2_EXPORT_COLS + QC_VALUE_EXPORT_COLS))
+    # ── 2026-12 QC values: recorded values exported, old runs blank, muted run = no voicing ──
+    e_new_b, e_new_p = _entry_v2("QC1"), _entry_v2("QC1")
+    e_new_b["face"].update({"duration_s": 20.0, "face_box_edge_frac": 0.1, "face_box_off_frame_frac": 0.0,
+                            "mp_frame_errors": 2})
+    e_new_p["face"].update({"duration_s": 19.0, "face_box_edge_frac": 0.0, "face_box_off_frame_frac": 0.0,
+                            "mp_frame_errors": 0})
+    e_new_b["voice_stress"]["voiced_s"] = 6.5
+    e_new_p["voice_stress"].update({"F0_mean_semitone": 0.0})   # an older muted clip: pitch saved as 0.0
+    rq = {r["timepoint"]: r for r in _read(app.export_csv({"baseline": e_new_b, "post": e_new_p}))}
+    checks.append(("2026-12 QC values exported (silent-clip length, face at edge, MediaPipe frame errors)",
+                   rq["pre"]["face_duration_s"] == "20.0" and rq["pre"]["face_box_edge_frac"] == "0.1"
+                   and rq["pre"]["mp_frame_errors"] == "2" and rq["delta"]["face_duration_s"] == "-1.0"))
+    checks.append(("voiced speech: recorded seconds, and an older 0.0-pitch clip reads as none",
+                   rq["pre"]["voiced_s"] == "6.5" and rq["pre"]["no_voiced_speech"] == "False"
+                   and rq["post"]["voiced_s"] == "0.0" and rq["post"]["no_voiced_speech"] == "True"))
+    checks.append(("old-format entries: 2026-12 QC value cells blank (can't be told)",
+                   all(by_tp["pre"][c] == "" for c in QC_VALUE_EXPORT_COLS)))
     checks.append(("old-format entries: appended cells blank, qc flags False/blank",
                    by_tp["pre"]["n_sampled"] == "" and by_tp["pre"]["pipeline_epoch"] == ""
                    and by_tp["pre"]["qc_face_few_frames"] == "False"

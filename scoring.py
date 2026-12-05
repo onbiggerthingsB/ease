@@ -35,9 +35,11 @@ QC (each check runs only on the timepoint(s) where its field is present and fini
 pairwise checks — sample rate, PRE/POST ratios, pitch jump — need it at both. So old-format
 runs that predate a field are scored without that check and are never falsely flagged)
     face  blocks: n_frames < FACE_MIN_FRAMES or det_rate < FACE_MIN_DET_RATE at either
-                  timepoint
+                  timepoint; silent clip (face duration_s) under FACE_MIN_SILENT_S; face box at
+                  the picture's edge (face_box_edge_frac) in more than FACE_EDGE_MAX_FRAC of frames
     face  warns : PRE/POST n_frames ratio > FACE_FRAMES_RATIO; speech detected in the
-                  silent clip (silent_speech_flag)
+                  silent clip (silent_speech_flag); silent clip under FACE_SHORT_SILENT_S;
+                  PRE/POST silent-clip length ratio > FACE_SILENT_RATIO; face at the edge in any frame
     voice blocks: under VOICE_MIN_VOICED_S seconds of voiced speech at either timepoint
                   ("no voiced speech found … — check the microphone"); source_sample_rate_hz
                   differs PRE vs POST; |delta F0| > VOICE_MAX_F0_JUMP semitones (skipped when a
