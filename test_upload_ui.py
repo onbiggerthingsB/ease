@@ -129,7 +129,7 @@ def _slots_after_analyze_checks(demo, checks):
             checks.append(("…its message: the analysis error, and to upload both clips again (they were deleted)",
                            "Analysis error" in msg and upload_again in msg and "Try re-uploading" not in msg))
             checks.append(("…its status line: the clips were deleted, upload them again; the earlier result kept",
-                           "clips were deleted; upload them again" in status and "earlier result" in status
+                           "clips were deleted, so upload them again" in status and "earlier result" in status
                            and "✓" not in status and st2["baseline"] is st["baseline"]
                            and last["pending"].get("deleted") is True))
             # a further click on the now-empty slots: refused by do_analyze, and the line keeps saying so
@@ -137,7 +137,7 @@ def _slots_after_analyze_checks(demo, checks):
             status3, pend3 = status_ref.fn(st3, last["pending"], None, None)
             checks.append(("…then Analyze on the emptied slots → 'upload the clips first', and the status "
                            "line still says the clips were deleted (until the next upload)",
-                           "clips first" in msg3 and "clips were deleted; upload them again" in status3
+                           "clips first" in msg3 and "clips were deleted, so upload them again" in status3
                            and pend3.get("deleted") is True))
             h_up, pend_up = upload_ref.fn(st3)
             checks.append(("…a new upload clears that: the usual 'new clip not analyzed yet' line",
@@ -146,7 +146,7 @@ def _slots_after_analyze_checks(demo, checks):
             # failed partway with no earlier result → the same, without the earlier-result note
             st4, msg4, status4, slots4, _f = run("failed-first", "P-1", {}, _boom)
             checks.append(("failed Analyze, nothing analyzed before → 'Not analyzed — the clips were deleted; "
-                           "upload them again'", status4.count("Not analyzed — the clips were deleted; upload them again") == 1
+                           "upload them again'", status4.count("Not analyzed: the clips were deleted, so upload them again") == 1
                            and "earlier result" not in status4 and slots4 == (None, None)))
 
             # analyzed but the save failed → the clips are gone too: say to upload them again

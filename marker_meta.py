@@ -21,31 +21,31 @@ MARKERS = [
     # near 0 and only adds noise.
     {"key": "tension_au",  "channel": "face",  "label": "Brow/forehead composite",
      "direction": -1, "unit": "",
-     "plain": "exploratory brow/forehead composite (AU occurrence scores, 0–1) — at rest it mostly "
+     "plain": "exploratory brow/forehead composite (AU occurrence scores, 0–1); at rest it mostly "
               "reflects the inner-brow raise (AU1); lower is read as a more relaxed face"},
     # VOICE — openSMILE / eGeMAPS acoustics. Only pitch is directional.
     {"key": "F0_mean_semitone", "channel": "voice", "label": "Pitch",
      "direction": -1, "unit": " st",
-     "plain": "average pitch — lower is read as calmer"},
+     "plain": "average pitch; lower is read as calmer"},
     {"key": "F0_variability",   "channel": "voice", "label": "Pitch variability",
      "direction": None, "unit": "",
-     "plain": "how much the pitch moves around — two-sided: a change is described, not read as calmer or not"},
+     "plain": "how much the pitch moves around (two-sided: a change is described, not read as calmer or not)"},
     {"key": "loudness_mean",    "channel": "voice", "label": "Loudness",
      "direction": None, "unit": "",
-     "plain": "how loud the speech is — two-sided: a change is described, not read as calmer or not"},
+     "plain": "how loud the speech is (two-sided: a change is described, not read as calmer or not)"},
     {"key": "shimmer_dB",       "channel": "voice", "label": "Voice shimmer",
      "direction": None, "unit": " dB",
-     "plain": "loudness wobble from one cycle to the next — two-sided: described, not read as calmer or not"},
+     "plain": "loudness wobble from one cycle to the next (two-sided: described, not read as calmer or not)"},
     {"key": "HNR_dB",           "channel": "voice", "label": "Voice clarity (HNR)",
      "direction": None, "unit": " dB",
-     "plain": "harmonics-to-noise ratio — two-sided: described, not read as calmer or not"},
+     "plain": "harmonics-to-noise ratio (two-sided: described, not read as calmer or not)"},
     {"key": "jitter",           "channel": "voice", "label": "Voice jitter",
      "direction": None, "unit": "",
-     "plain": "pitch-period wobble from one cycle to the next — two-sided: described, not read as calmer or not"},
+     "plain": "pitch-period wobble from one cycle to the next (two-sided: described, not read as calmer or not)"},
     {"key": "vocal_arousal_index", "channel": "voice", "label": "Overall vocal arousal",
      "direction": None, "unit": "",
-     "plain": "a combined index of pitch, jitter, shimmer and loudness — not scored in v2; "
-              "two-sided: described, not read as calmer or not"},
+     "plain": "a combined index of pitch, jitter, shimmer and loudness, not scored in v2 "
+              "(two-sided: described, not read as calmer or not)"},
 ]
 
 # The headline markers: exactly scoring.py's one-per-channel pair (face, then voice).

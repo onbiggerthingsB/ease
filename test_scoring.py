@@ -139,7 +139,7 @@ def main() -> int:
     r = score_v2(_tp(tension=0.30), _tp(tension=0.10))
     checks.append(("face ↓ beyond band → toward", _v(r, "face") == "toward"))
     checks.append(("face toward headline names the face's own ±0.05 rule-of-thumb band",
-                   r["headline"][0] == "Face: brow/forehead composite 0.200 lower — beyond the ±0.05 "
+                   r["headline"][0] == "Face: brow/forehead composite 0.200 lower, beyond the ±0.05 "
                                        "rule-of-thumb band (toward calmer)."))
     r = score_v2(_tp(tension=0.10), _tp(tension=0.35))
     checks.append(("face ↑ beyond band → away", _v(r, "face") == "away"))
@@ -147,8 +147,8 @@ def main() -> int:
     r = score_v2(_tp(tension=0.30), _tp(tension=0.27))
     checks.append(("face |Δ| 0.03 ≤ 0.05 → within_noise", _v(r, "face") == "within_noise"))
     checks.append(("face within-noise headline",
-                   r["headline"][0] == "Face: brow/forehead composite 0.030 lower — within the ±0.05 "
-                                       "rule-of-thumb band, no clear change."))
+                   r["headline"][0] == "Face: brow/forehead composite 0.030 lower, within the ±0.05 "
+                                       "rule-of-thumb band (no clear change)."))
     checks.append(("no headline claims 'measurement noise' (the bands are rules of thumb)",
                    not any("measurement noise" in h
                            for b, p in ((_tp(tension=0.30), _tp(tension=0.10)), (_tp(tension=0.30), _tp(tension=0.27)),
@@ -161,8 +161,8 @@ def main() -> int:
     checks.append(("at_floor reason names the heuristic",
                    any("heuristic" in s for s in r["channels"]["face"]["reasons"])))
     checks.append(("at_floor headline",
-                   r["headline"][0] == "Face: brow/forehead composite is at its floor at rest "
-                                       "— not interpretable."))
+                   r["headline"][0] == "Face: brow/forehead composite is at its floor at rest, "
+                                       "so it cannot be interpreted."))
     r = score_v2(_tp(tension=0.010), _tp(tension=0.30))
     checks.append(("face only PRE < 0.02 → NOT at_floor (away)", _v(r, "face") == "away"))
     r = score_v2(_tp(tension=0.30, n_frames=6), _tp(tension=0.10))
@@ -261,12 +261,12 @@ def main() -> int:
     r = score_v2(_tp(f0=30.0), _tp(f0=28.8))
     checks.append(("voice pitch ↓ 1.2 st → toward", _v(r, "voice") == "toward"))
     checks.append(("voice toward headline",
-                   r["headline"][1] == "Voice: pitch 1.20 semitones lower — beyond the ±0.5 st "
+                   r["headline"][1] == "Voice: pitch 1.20 semitones lower, beyond the ±0.5 st "
                                        "rule-of-thumb band (toward calmer)."))
     r = score_v2(_tp(f0=30.0), _tp(f0=29.497))
     checks.append(("Δ −0.503 st just past the ±0.5 band prints 0.503, never '0.50 … beyond' the band",
                    _v(r, "voice") == "toward"
-                   and r["headline"][1] == "Voice: pitch 0.503 semitones lower — beyond the ±0.5 st "
+                   and r["headline"][1] == "Voice: pitch 0.503 semitones lower, beyond the ±0.5 st "
                                            "rule-of-thumb band (toward calmer)."))
     r = score_v2(_tp(tension=0.300), _tp(tension=0.2496))
     checks.append(("face Δ −0.0504 just past ±0.05 prints 0.0504, not 0.050",
@@ -276,19 +276,19 @@ def main() -> int:
     r = score_v2(_tp(f0=28.0), _tp(f0=28.3))
     checks.append(("voice |Δ| 0.3 ≤ 0.5 → within_noise", _v(r, "voice") == "within_noise"))
     checks.append(("voice within headline: 'within the ±0.5 st rule-of-thumb band'",
-                   r["headline"][1] == "Voice: pitch 0.30 semitones higher — within the ±0.5 st "
-                                       "rule-of-thumb band, no clear change."))
+                   r["headline"][1] == "Voice: pitch 0.30 semitones higher, within the ±0.5 st "
+                                       "rule-of-thumb band (no clear change)."))
     r = score_v2(_tp(f0=30.0), _tp(f0=29.5))
     checks.append(("voice |Δ| == 0.5 → within_noise", _v(r, "voice") == "within_noise"))
     checks.append(("  … Δ equal to the band prints plainly (0.50), no extra digits",
-                   "pitch 0.50 semitones lower — within the ±0.5 st" in r["headline"][1]))
+                   "pitch 0.50 semitones lower, within the ±0.5 st" in r["headline"][1]))
     r = score_v2(_tp(f0=28.0), _tp(f0=28.0))
     checks.append(("voice Δ 0 → within_noise, 'unchanged' headline",
                    _v(r, "voice") == "within_noise" and "unchanged" in r["headline"][1]))
     r = score_v2(_tp(f0=28.0, sr=44100), _tp(f0=27.0, sr=48000))
     checks.append(("voice sample-rate mismatch → not_evaluable", _v(r, "voice") == "not_evaluable"))
     checks.append(("  … headline",
-                   r["headline"][1] == "Voice: not evaluable — different recording settings "
+                   r["headline"][1] == "Voice: not evaluable. Different recording settings "
                                        "before and after (44.1 vs 48 kHz)."))
     r = score_v2(_tp(f0=28.0, sr=48000), _tp(f0=27.0, sr=48000.0))
     checks.append(("voice same sample rate (int vs float) → evaluable", _v(r, "voice") == "toward"))
@@ -346,33 +346,33 @@ def main() -> int:
                                 "F0semitoneFrom27.5Hz_sma3nz_amean": 0.0}
         return tp
 
-    mic_before = "no voiced speech found before — check the microphone"
+    mic_before = "no voiced speech found before (check the microphone)"
     for form in ("new", "saved", "old", "bare"):
         r = score_v2(muted(form), _tp(f0=30.0, dur=30.0))
         vr = r["channels"]["voice"]["reasons"]
         checks.append((f"muted clip before ({form} run) → voice not_evaluable, microphone reason",
                        _v(r, "voice") == "not_evaluable" and mic_before in vr
                        and any(q["channel"] == "voice" and q["severity"] == "blocks"
-                               and q["message"] == "No voiced speech found before — check the microphone"
+                               and q["message"] == "No voiced speech found before (check the microphone)"
                                for q in r["qc"])))
         checks.append((f"  … ({form}) no misleading pitch-jump reason, nothing tallied as a change",
                        not any("jumped" in s for s in vr) and r["tally"]["not_evaluable"] == 1
                        and r["tally"]["toward"] + r["tally"]["away"] + r["tally"]["within_noise"] == 1))
         checks.append((f"  … ({form}) headline names the microphone",
-                       r["headline"][1] == f"Voice: not evaluable — {mic_before}."))
+                       r["headline"][1] == f"Voice: not evaluable. {mic_before[:1].upper() + mic_before[1:]}."))
         checks.append((f"  … ({form}) strict-JSON serialisable", bool(json.dumps(r, allow_nan=False))))
     r = score_v2(muted("old"), muted("old"))
     checks.append(("both clips muted (old runs: pitch 0.0 → 0.0) → not evaluable, never 'pitch unchanged'",
                    _v(r, "voice") == "not_evaluable" and "unchanged" not in r["headline"][1]
                    and r["channels"]["voice"]["reasons"][:2]
-                   == [mic_before, "no voiced speech found after — check the microphone"]))
+                   == [mic_before, "no voiced speech found after (check the microphone)"]))
     r = score_v2(muted("new"), muted("new"))
     checks.append(("both clips muted (new runs, pitch NaN) → not evaluable, both microphone reasons",
                    _v(r, "voice") == "not_evaluable" and len(r["channels"]["voice"]["reasons"]) == 2))
     r = score_v2(_tp(f0=30.0, dur=30.0), muted("bare"))
     checks.append(("muted AFTER (bare 0.0 pitch, 30 st 'drop') → not evaluable, 'after', no pitch jump",
                    _v(r, "voice") == "not_evaluable"
-                   and r["channels"]["voice"]["reasons"] == ["no voiced speech found after — check the microphone"]))
+                   and r["channels"]["voice"]["reasons"] == ["no voiced speech found after (check the microphone)"]))
     r = score_v2(muted("new"), _tp(voice=False))
     checks.append(("muted before + no voice clip after → still missing (no after data at all)",
                    _v(r, "voice") == "missing"))
@@ -389,10 +389,10 @@ def main() -> int:
     checks.append(("old run: voiced time from the saved eGeMAPS vector × duration (5 × 0.28 s = 1.4 s) → blocks",
                    _v(r, "voice") == "not_evaluable"
                    and r["channels"]["voice"]["reasons"]
-                   == ["only 1.4 s of voiced speech found before (need at least 2 s) — check the microphone"]))
+                   == ["only 1.4 s of voiced speech found before (need at least 2 s; check the microphone)"]))
     r = score_v2(voiced(sec=1.996), voiced(sec=12.0, f0=28.8))
     checks.append(("1.996 s of voiced speech → reason prints 1.996 s, not 2 s",
-                   any("only 1.996 s of voiced speech found before (need at least 2 s)" in s
+                   any("only 1.996 s of voiced speech found before (need at least 2 s;" in s
                        for s in r["channels"]["voice"]["reasons"])))
     r = score_v2(voiced(sec=0.03), voiced(sec=12.0, f0=28.8))
     checks.append(("0.03 s (a click) → 'no voiced speech found', never 'only 0 s'",
@@ -421,11 +421,11 @@ def main() -> int:
                    and getattr(scoring, "VOICE_WARN_VOICED_S", None) == 5.0))
     tq = scoring.timepoint_qc(muted("saved"), "before")
     checks.append(("timepoint_qc: a muted capture is blocked right after capture (microphone message)",
-                   [q["message"] for q in tq] == ["No voiced speech found before — check the microphone"]
+                   [q["message"] for q in tq] == ["No voiced speech found before (check the microphone)"]
                    and tq[0]["channel"] == "voice" and tq[0]["severity"] == "blocks"))
     checks.append(("timepoint_qc: old-format muted capture (pitch 0.0) blocked too, 'after'",
                    [q["message"] for q in scoring.timepoint_qc(muted("bare"), "after")]
-                   == ["No voiced speech found after — check the microphone"]))
+                   == ["No voiced speech found after (check the microphone)"]))
     checks.append(("timepoint_qc: a short-voiced-speech WARNING is not a block (blocks only)",
                    scoring.timepoint_qc(voiced(sec=3.1), "before") == []))
 

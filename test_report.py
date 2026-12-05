@@ -91,7 +91,7 @@ def main() -> int:
                    md.startswith("## Before → after")
                    and all(h.partition(": ")[2] in pre_details for h in s2["headline"])
                    and "**Face:**" in pre_details and "**Voice:**" in pre_details))
-    checks.append(("clean pair → no quality banner", "Quality check — read this first" not in md))
+    checks.append(("clean pair → no quality banner", "Quality check: read this first" not in md))
     checks.append(("no competing count above the details (no 'k of n' tally line)",
                    " of 6 " not in pre_details and "objective channels" not in pre_details))
     order = [md.index(x) for x in ("**Face:**", "| Marker | Before | After | Change | Verdict |",
@@ -136,7 +136,7 @@ def main() -> int:
                    and "| toward | Brow/forehead composite: toward calmer |" in v1_rows["Brow/forehead composite"]
                    and "Facial tension" not in md))
     checks.append(("v1 table: the four two-sided descriptors are not read as calmer in v2",
-                   all(v1_rows[r].rstrip(" |").endswith("two-sided descriptor — not read as calmer or not")
+                   all(v1_rows[r].rstrip(" |").endswith("two-sided descriptor, not read as calmer or not")
                        for r in two_sided)))
     vd = _rows(details, "| Feature | Before | After | Change |")
     checks.append(("details: two-sided voice descriptors (pitch variability, loudness, shimmer, HNR, jitter)",
@@ -150,12 +150,12 @@ def main() -> int:
     au = _rows(details, "| Action unit | Before | After | Change | |")
     checks.append(("details: AU01/AU04/AU09 reference rows, not counted, no direction",
                    [k[:4] for k in au] == ["AU01", "AU04", "AU09"]
-                   and all("reference only — not counted" in r and "toward" not in r and "away" not in r
+                   and all("reference only, not counted" in r and "toward" not in r and "away" not in r
                            for r in au.values())))
     checks.append(("details: AU values described as uncalibrated occurrence scores",
                    "Uncalibrated 0–1 occurrence scores" in details and "not intensities" in details))
     checks.append(("details: MediaPipe section (old captures → 'not recorded')",
-                   "Brow geometry — MediaPipe (exploratory, not counted)" in details
+                   "Brow geometry from MediaPipe (exploratory, not counted)" in details
                    and "predate the brow-geometry update" in details))
     checks.append(("details: QC numbers + provenance + scoring version",
                    "#### Quality checks" in details and "#### Provenance" in details
@@ -188,13 +188,13 @@ def main() -> int:
     md_q, _ = app.report(_state())
     banner = md_q[:md_q.index("**Face:**")]
     checks.append(("QC banner BEFORE any result when a check fires",
-                   "Quality check — read this first" in banner and "Voice — not scored" in banner
+                   "Quality check: read this first" in banner and "Voice, not scored" in banner
                    and "Pitch jumped 4.00 semitones" in banner))
     rows_q = _rows(md_q, "| Marker | Before | After | Change | Verdict |")
     checks.append(("blocked channel: table says not evaluable (never 'away from calmer')",
                    rows_q["Pitch"].rstrip(" |").endswith("not evaluable")))
     checks.append(("blocked channel: full reasons in the details' quality checks",
-                   "**Voice — not evaluable:** pitch jumped 4.00 semitones" in md_q))
+                   "**Voice, not evaluable:** pitch jumped 4.00 semitones" in md_q))
     checks.append(("blocked channel: its descriptor values are still shown, with no noise judgement",
                    all(r.count("|") == 5 and "—" not in r for r in _rows(md_q, "| Feature |").values())
                    and "not assessed" not in md_q))
@@ -209,7 +209,7 @@ def main() -> int:
     md_f, _ = app.report(floor)
     checks.append(("face at floor: table 'at floor (heuristic)', reason in the details",
                    _rows(md_f, "| Marker |")["Brow/forehead composite"].rstrip(" |").endswith("at floor (heuristic)")
-                   and "**Face — at floor (heuristic):** brow/forehead composite is below 0.02" in md_f))
+                   and "**Face, at floor (heuristic):** brow/forehead composite is below 0.02" in md_f))
 
     # ── a muted microphone before (no voiced speech; the run JSON holds null pitch) ──
     muted = _state(f0_b=30.0, f0_p=29.0, dur=60.0)
@@ -221,9 +221,9 @@ def main() -> int:
     md_m, _ = app.report(muted)
     banner_m = md_m[:md_m.index("**Face:**")]
     checks.append(("muted before: banner says voice not scored — no voiced speech, check the microphone",
-                   "**Voice — not scored:** No voiced speech found before — check the microphone." in banner_m))
+                   "**Voice, not scored:** No voiced speech found before (check the microphone)." in banner_m))
     checks.append(("  … the voice headline names the microphone, never a pitch jump or 'unchanged'",
-                   "**Voice:** not evaluable — no voiced speech found before — check the microphone." in md_m
+                   "**Voice:** not evaluable. No voiced speech found before (check the microphone)." in md_m
                    and "jumped" not in md_m and "pitch unchanged" not in md_m))
     checks.append(("  … table: Pitch '—' before, not evaluable; status shown in the quality checks",
                    _rows(md_m, "| Marker |")["Pitch"].startswith("| Pitch | — | 29.00 st | — | not evaluable")
@@ -232,7 +232,7 @@ def main() -> int:
     old_mute["baseline"]["voice_stress"].update(F0_mean_semitone=0.0, jitter=0.0, shimmer_dB=0.0, HNR_dB=0.0)
     md_o, _ = app.report(old_mute)
     checks.append(("muted before, saved by an older version (pitch 0.0): same block, no '30 semitones' jump",
-                   "No voiced speech found before — check the microphone" in md_o and "jumped" not in md_o))
+                   "No voiced speech found before (check the microphone)" in md_o and "jumped" not in md_o))
 
     # ── face QC from the silent clip (length, face at the picture's edge) reaches the banner ──
     st_fq = _state(f0_b=30.0, f0_p=29.0, dur=60.0)
@@ -241,8 +241,8 @@ def main() -> int:
     md_fq, _ = app.report(st_fq)
     banner_fq = md_fq[:md_fq.index("**Face:**")]
     checks.append(("banner: a 12 s silent clip → Face not scored; face at the edge in 10% → read with care",
-                   "**Face — not scored:** Silent clip too short before (12 s, need at least 15 s)." in banner_fq
-                   and "**Face — read with care:** Face partly outside the picture in 10% of frames after" in banner_fq
+                   "**Face, not scored:** Silent clip too short before (12 s, need at least 15 s)." in banner_fq
+                   and "**Face, read with care:** Face partly outside the picture in 10% of frames after" in banner_fq
                    and _rows(md_fq, "| Marker |")["Brow/forehead composite"].rstrip(" |").endswith("not evaluable")))
 
     # ── MediaPipe card + report: "could not run" only when MediaPipe produced no values ──
@@ -277,7 +277,7 @@ def main() -> int:
     st_mp["baseline"]["face"].update(_mp(mp_frame_errors=2))
     st_mp["post"]["face"].update({k: None for k in app.MP_SUMMARY_KEYS}, mp_error="exit -6")
     md_mp, _ = app.report(st_mp, True)
-    sec = md_mp[md_mp.index("#### Brow geometry — MediaPipe"):md_mp.index("#### Quality checks")]
+    sec = md_mp[md_mp.index("#### Brow geometry from MediaPipe"):md_mp.index("#### Quality checks")]
     checks.append(("report: 'could not run' only for the side with no values; the other side's unread frames noted",
                    "could not run before" not in sec and "MediaPipe could not run after (exit -6)" in sec
                    and "MediaPipe could not read 2 of the 20 sampled frames before" in sec

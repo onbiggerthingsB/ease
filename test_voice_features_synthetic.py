@@ -223,7 +223,7 @@ def main() -> int:
     def entry(v):
         return {"face": None, "voice_stress": v, "voice_status": "no voiced speech", "face_status": "no clip"}
 
-    mic = "no voiced speech found before — check the microphone"
+    mic = "no voiced speech found before (check the microphone)"
     for form, mute in (("in memory (NaN)", res_mute), ("saved (null)", _sanitized(res_mute))):
         voiced = dict(res, duration_s=30.0)          # a normal voiced 'after' clip
         r = scoring.score_v2(entry(mute), entry(voiced))
@@ -236,7 +236,7 @@ def main() -> int:
             (f"  … {form}: no pitch-jump reason", not any("jumped" in s for s in vr)),
             (f"  … {form}: blocked right after capture too (timepoint_qc)",
              [q["message"] for q in scoring.timepoint_qc(entry(mute), "before")]
-             == ["No voiced speech found before — check the microphone"]),
+             == ["No voiced speech found before (check the microphone)"]),
         ]
     r = scoring.score_v2(entry(_sanitized(res_mute)), entry(_sanitized(res_mute)))
     checks.append(("scoring, both clips muted: not evaluable — never 'pitch unchanged'",

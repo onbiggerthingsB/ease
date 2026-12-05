@@ -708,7 +708,7 @@ def qc_notes(b, p) -> list:
                 f"face frame-count mismatch pre/post ({int(nb)} vs {int(np_)} frames)")
         brow = [_num(f.get(k)) for f in (fb, fp) for k in ("AU04", "AU09")]
         if all(v is not None and v < QC_BROW_FLOOR for v in brow):
-            add("face_brow_floor", "face", "pre/post", "brow AUs at floor — composite reflects AU01 only")
+            add("face_brow_floor", "face", "pre/post", "brow AUs at floor, so the composite reflects AU01 only")
 
     vb, vp = _qc_voice(b), _qc_voice(p)
     if vb and vp:
@@ -723,7 +723,7 @@ def qc_notes(b, p) -> list:
         if (voiced and f0b is not None and f0p is not None and f0b > 0 and f0p > 0
                 and abs(f0p - f0b) > QC_F0_JUMP_ST):
             add("voice_f0_jump", "voice", "pre/post",
-                f"implausibly large pitch change ({f0p - f0b:+.1f} st) — check recording")
+                f"implausibly large pitch change ({f0p - f0b:+.1f} st); check the recording")
     return notes
 
 
@@ -858,12 +858,12 @@ def fmt_voice_stress(v) -> str:
     if not v:
         return ""
     if "error" in v:
-        return f"\n**Voice** — not available: {str(v['error'])[:90]}"
+        return f"\n**Voice:** not available ({str(v['error'])[:90]})"
 
     def f(k, spec, unit=""):
         x = _num(v.get(k))
         return "n/a" if x is None else format(x, spec) + unit
-    return (f"\n**Voice** — pitch {f('F0_mean_semitone', '.2f', ' st')} · loudness {f('loudness_mean', '.2f')} · "
+    return (f"\n**Voice:** pitch {f('F0_mean_semitone', '.2f', ' st')} · loudness {f('loudness_mean', '.2f')} · "
             f"voice clarity (HNR) {f('HNR_dB', '.1f', ' dB')} · shimmer {f('shimmer_dB', '.2f', ' dB')}")
 
 
@@ -1099,7 +1099,7 @@ def _purge_clip(path) -> None:
     # say so (stderr → launch log) instead of failing silently.
     try:
         if p.exists():
-            print(f"WARNING PHI: could not delete raw clip {p} — remove it manually.", file=sys.stderr)
+            print(f"WARNING PHI: could not delete raw clip {p}; remove it manually.", file=sys.stderr)
     except Exception:
         pass
 
@@ -1537,7 +1537,7 @@ def do_analyze(silent_clip, reading_clip, participant, label, state, on_stage=No
     # subjects onto one pre/post record. Both guards above create nothing on disk, so
     # returning here is safe — keep ALL temp-file creation BELOW, inside the try/finally.
     if not _norm_participant(participant):
-        return state, ("Enter a **Participant ID** before analyzing — it is the key that links "
+        return state, ("Enter a **Participant ID** before analyzing. It is the key that links "
                        "this clip to the right participant’s pre/post record."), empty_plot()
 
     # Initialized before the try so the finally can purge even if face decode or audio
@@ -1618,36 +1618,36 @@ def do_analyze(silent_clip, reading_clip, participant, label, state, on_stage=No
             # the card's status line reads this flag: an unsaved result never shows "Analyzed ✓"
             state[label]["saved"] = False
             save_warning = (f"\n\n**Could NOT save this result to this computer** ({str(e)[:120]}). "
-                            f"It is shown but **not kept** — fix write access to the `runs/` folder, "
+                            f"It is shown but **not kept**. Fix write access to the `runs/` folder, "
                             f"then analyze again.")
 
         nframes = face.get("n_frames", "?") if face else "—"
-        header = (f"**{UI.CARD_TITLES.get(label, label.title())} — analyzed.** Face from the silent clip "
+        header = (f"**{UI.CARD_TITLES.get(label, label.title())}: analyzed.** Face from the silent clip "
                   f"({nframes} frames) · voice from the picture description.")
         header += save_warning
         if not silent_clip:
-            header += "\n\n**No silent clip** — face **gated to None** (not read from the description clip). Upload the silent clip and re-analyze."
+            header += "\n\n**No silent clip.** Face **gated to None** (not read from the description clip). Upload the silent clip and re-analyze."
         elif face_backend_err:
             backend, install = (("Py-Feat", "Py-Feat (EASE_FACE_BACKEND=pyfeat)") if FACE_BACKEND == "pyfeat"
                                 else ("OpenFace", "`.venv-face` / OpenFace"))
-            header += (f"\n\n**Face backend error** — {backend} could not run on the silent clip "
+            header += (f"\n\n**Face backend error:** {backend} could not run on the silent clip "
                        f"(`{str(face_raw.get('_backend_error'))[:120]}`). This is a **technical** failure, not a "
                        f"bad clip: check the {install} install, then re-analyze. Face is gated to None.")
         elif face_no_detect:
-            header += "\n\n**No face detected in the silent clip** — face channel gated to None. Upload a silent clip where the face is centered, well-lit, and in frame, then re-analyze."
+            header += "\n\n**No face detected in the silent clip.** Face channel gated to None. Upload a silent clip where the face is centered, well-lit, and in frame, then re-analyze."
         elif silent_speech_flag:
-            header += ("\n\n**The “silent” clip appears to contain speech** — talking moves the brow and mouth "
+            header += ("\n\n**The “silent” clip appears to contain speech.** Talking moves the brow and mouth "
                        "AUs, so this face measurement may be contaminated. Confirm you uploaded the **silent** clip "
                        "(not the description clip) into the silent slot.")
         if not reading_clip:
-            header += "\n\n**No description clip** — voice acoustics **gated to None** (not read from the silent clip). Upload the description clip and re-analyze."
+            header += "\n\n**No description clip.** Voice acoustics **gated to None** (not read from the silent clip). Upload the description clip and re-analyze."
         elif reading_audio_missing:
-            header += "\n\n**No audio in the description clip** — voice acoustics skipped. Upload a description clip that has audio, then re-analyze."
+            header += "\n\n**No audio in the description clip.** Voice acoustics skipped. Upload a description clip that has audio, then re-analyze."
         # v2 checks this capture already fails on its own (the report would not score it): say
         # so now, while the participant can still re-record — not only at Generate report.
         blocking = scoring.timepoint_qc(state[label], "before" if label == "baseline" else "after")
         if blocking:
-            header += ("\n\n**This capture will not be scored as it is** — "
+            header += ("\n\n**This capture will not be scored as it is:** "
                        + "; ".join(m["message"][:1].lower() + m["message"][1:] for m in blocking)
                        + ". Re-record now, while the participant is here, and analyze again.")
         # Every line above that asks for another Analyze: the clips are gone (finally, below), and
@@ -1655,7 +1655,7 @@ def do_analyze(silent_clip, reading_clip, participant, label, state, on_stage=No
         if (save_warning or not silent_clip or face_backend_err or face_no_detect or silent_speech_flag
                 or not reading_clip or reading_audio_missing or blocking):
             header += "\n\n" + UI.REANALYZE_NOTE
-        face_line = f"**Face** — {fmt_face_row(face)}\n" if face is not None else ""
+        face_line = f"**Face:** {fmt_face_row(face)}\n" if face is not None else ""
         msg = (
             f"{header}\n\n"
             f"{face_line}"
@@ -1858,9 +1858,9 @@ _V2_VERDICT_WORDS = {"toward": "toward calmer", "within_noise": "within noise",
                      "away": "away from calmer", "at_floor": "at floor (heuristic)",
                      "not_evaluable": "not evaluable", "missing": "no data"}
 REPORT_TABLE_DESCRIPTORS = ("F0_variability", "loudness_mean")  # descriptive rows in the main table
-REPORT_CAVEAT = ("Operationalised signals, not emotions — exploratory, within-subject and single-session; "
+REPORT_CAVEAT = ("Operationalised signals, not emotions: exploratory, within-subject and single-session; "
                  "a research readout, not a clinical instrument.")
-_DETAILS_SUMMARY = "Details — every number, quality checks, provenance, previous scoring"
+_DETAILS_SUMMARY = "Details: every number, quality checks, provenance, previous scoring"
 # MediaPipe brow geometry rows in the details (key, plain name, number format)
 _MP_ROWS = (("mp_brow_down", "Brow lowering (blendshape, 0–1)", "{:.3f}"),
             ("mp_brow_inner_up", "Inner-brow raise (blendshape, 0–1)", "{:.3f}"),
@@ -1898,7 +1898,7 @@ def report_view(state, show_details=False):
         b_disp = pid_b or "(none entered)"
         p_disp = pid_p or "(none entered)"
         return (
-            "## Participant mismatch — report blocked\n\n"
+            "## Participant mismatch: report blocked\n\n"
             f"Before Participant ID **`{b_disp}`** but after **`{p_disp}`**. A within-subject "
             "change requires the **same** Participant ID at **both** timepoints (a blank on one side "
             "cannot be confirmed as the same person). Enter one matching Participant ID, then "
@@ -1923,13 +1923,13 @@ def _qc_banner(b, p, s2) -> str:
     lines = []
     for q in s2["qc"]:
         lead = "not scored" if q["severity"] == "blocks" else "read with care"
-        lines.append(f"> - **{_channel_name(q['channel'])} — {lead}:** {q['message'].rstrip('.')}.")
+        lines.append(f"> - **{_channel_name(q['channel'])}, {lead}:** {q['message'].rstrip('.')}.")
     if any(n["code"] == "face_brow_floor" for n in qc_notes(b, p)):
-        lines.append("> - **Face — read with care:** AU04 and AU09 are at their floor before and after, "
+        lines.append("> - **Face, read with care:** AU04 and AU09 are at their floor before and after, "
                      "so the brow/forehead composite reflects AU01 only.")
     if not lines:
         return ""
-    return "> **Quality check — read this first**\n>\n" + "\n".join(lines) + "\n\n"
+    return "> **Quality check: read this first**\n>\n" + "\n".join(lines) + "\n\n"
 
 
 def _headline_md(s2) -> str:
@@ -1979,7 +1979,7 @@ def _main_table_md(s2) -> str:
             out += (f"| {d['label']} | {_fmt_value(d['pre'], d['fmt'], d['unit'])} | "
                     f"{_fmt_value(d['post'], d['fmt'], d['unit'])} | {_fmt_change(d['delta'], d['fmt'], d['unit'])} | "
                     f"descriptive only |\n")
-    out += ("\nAll of these markers are exploratory. Only the first two rows are scored — one per channel, "
+    out += ("\nAll of these markers are exploratory. Only the first two rows are scored: one per channel, "
             "against a rule-of-thumb band (lower = calmer); the others are descriptive only.\n\n")
     return out
 
@@ -2053,14 +2053,14 @@ def _face_reference_md(s2) -> str:
     for d in s2["descriptors"]:
         if d["channel"] == "face":
             out += (f"| {d['label']} | {_fmt_value(d['pre'], d['fmt'])} | {_fmt_value(d['post'], d['fmt'])} | "
-                    f"{_fmt_change(d['delta'], d['fmt'])} | reference only — not counted |\n")
+                    f"{_fmt_change(d['delta'], d['fmt'])} | reference only, not counted |\n")
     return out + "\n"
 
 
 def _mp_md(b, p) -> str:
     """MediaPipe brow geometry (exploratory, never counted): before / after / change."""
     fb, fp = (b.get("face") or {}), (p.get("face") or {})
-    head = "#### Brow geometry — MediaPipe (exploratory, not counted)\n\n"
+    head = "#### Brow geometry from MediaPipe (exploratory, not counted)\n\n"
     if not any(k in f for f in (fb, fp) for k in MP_SUMMARY_KEYS):
         return head + "Not recorded for these captures (they predate the brow-geometry update).\n\n"
     out = head
@@ -2135,7 +2135,7 @@ def _qc_numbers_md(b, p, s2) -> str:
     for ch in ("face", "voice"):
         c = s2["channels"][ch]
         if c["verdict"] in ("not_evaluable", "missing", "at_floor") and c["reasons"]:
-            out += (f"- **{_channel_name(ch)} — {_V2_VERDICT_WORDS[c['verdict']]}:** "
+            out += (f"- **{_channel_name(ch)}, {_V2_VERDICT_WORDS[c['verdict']]}:** "
                     + "; ".join(c["reasons"]) + ".\n")
     return out + "\n"
 
@@ -2177,7 +2177,7 @@ def _provenance_md(b, p, s2) -> str:
     return out + f"\nScoring: {s2['scoring_version']} (one vote per channel; computed now, from the saved numbers).\n\n"
 
 
-V1_TITLE = "Previous scoring (v1) — superseded by the verdicts above, not a result"
+V1_TITLE = "Previous scoring (v1): superseded by the verdicts above, not a result"
 _V1_TWO_SIDED = {"f0_var", "loudness", "shimmer", "hnr"}  # v1 kinds v2 reads as two-sided descriptors
 _V1_TO_V2 = {"f0_mean": "voice", "tension": "face"}         # v1 kinds that are v2's scored markers
 
@@ -2185,7 +2185,7 @@ _V1_TO_V2 = {"f0_mean": "voice", "tension": "face"}         # v1 kinds that are 
 def _v1_in_v2(sig, s2) -> str:
     """How scoring v2 reads the row a v1 signal stands for (the last column of the v1 table)."""
     if sig["kind"] in _V1_TWO_SIDED:
-        return "two-sided descriptor — not read as calmer or not"
+        return "two-sided descriptor, not read as calmer or not"
     c = s2["channels"].get(_V1_TO_V2.get(sig["kind"], ""))
     return f"{c['label']}: {_V2_VERDICT_WORDS.get(c['verdict'], c['verdict'])}" if c else "not scored"
 
@@ -2480,4 +2480,5 @@ if __name__ == "__main__":
     # no browser tab of its own when the EASE manager started it: `start` opens the app window
     demo.launch(server_name="127.0.0.1", server_port=port, theme=EASE_THEME, css=_EASE_CSS,
                 allowed_paths=[str(EXPORTS_DIR)],  # Download CSV: the file is in the results folder
-                head=_FORCE_LIGHT_HEAD, show_error=True, inbrowser=UI.launch_inbrowser())
+                head=_FORCE_LIGHT_HEAD, show_error=True, inbrowser=UI.launch_inbrowser(),
+                i18n=gr.I18n(en=UI.UPLOAD_TEXT_EN))  # sentence-case upload box text

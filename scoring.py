@@ -312,10 +312,10 @@ def _voice_qc(blocks, pre, post):
         if v is None:
             continue
         if v < VOICE_MIN_VOICED_S and round(v, 1) <= 0:      # none, or a click that prints as 0 s
-            out.append(f"no voiced speech found {when} — check the microphone")
+            out.append(f"no voiced speech found {when} (check the microphone)")
         elif v < VOICE_MIN_VOICED_S:
             out.append(f"only {_secs(v, VOICE_MIN_VOICED_S)} of voiced speech found {when} "
-                       f"(need at least {VOICE_MIN_VOICED_S:g} s) — check the microphone")
+                       f"(need at least {VOICE_MIN_VOICED_S:g} s; check the microphone)")
         elif v < VOICE_WARN_VOICED_S:
             warns.append(f"only {_secs(v, VOICE_WARN_VOICED_S)} of voiced speech {when}, "
                          f"so the pitch rests on very little speech")
@@ -477,11 +477,11 @@ def _headline(channel, c):
     v = c["verdict"]
     if v == "missing":
         why = "; ".join(c["reasons"]) or "no data"
-        return f"{name}: no result — {why}."
+        return f"{name}: no result. {_sentence(why)}."
     if v == "not_evaluable":
-        return f"{name}: not evaluable — {'; '.join(c['reasons'])}."
+        return f"{name}: not evaluable. {_sentence('; '.join(c['reasons']))}."
     if v == "at_floor":
-        return f"{name}: {what} is at its floor at rest — not interpretable."
+        return f"{name}: {what} is at its floor at rest, so it cannot be interpreted."
     delta = c["delta"]
     band = f"±{c['band']:g}{c['unit']} rule-of-thumb band"
     if v == "within_noise":
@@ -493,9 +493,9 @@ def _headline(channel, c):
     else:
         change = f"{what} {shown}{unit} {'higher' if delta > 0 else 'lower'}"
     if v == "within_noise":
-        return f"{name}: {change} — within the {band}, no clear change."
+        return f"{name}: {change}, within the {band} (no clear change)."
     side = "toward calmer" if v == "toward" else "away from calmer"
-    return f"{name}: {change} — beyond the {band} ({side})."
+    return f"{name}: {change}, beyond the {band} ({side})."
 
 
 # ───────────────────────────── public API ─────────────────────────────

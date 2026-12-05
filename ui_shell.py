@@ -94,18 +94,18 @@ REPORT_BUTTON = "Generate report"
 DOWNLOAD_BUTTON = "Download CSV"
 RESET_BUTTON = "Reset session"
 
-CSV_NOTE = ("The CSV is de-identified: before, after and change rows of numbers only — "
-            "no clips or file names.")
+CSV_NOTE = ("The CSV is de-identified: before, after and change rows of numbers only, "
+            "with no clips or file names.")
 RESET_NOTE = ("Between participants: clears this page and deletes any clips not yet analyzed. "
               "Saved results stay on this computer.")
 
 REPORT_PLACEHOLDER_MD = ("Analyze both the **before** and **after** recordings, then press "
                          "**Generate report**.")
 CHART_PLACEHOLDER = "The before → after chart appears here when you generate the report."
-REPORT_STALE_MD = "Results changed — press **Generate report**."
+REPORT_STALE_MD = "Results changed. Press **Generate report**."
 # do_analyze deletes a card's clips after every Analyze, also one that failed: any message asking
 # for another Analyze ends with this (re-analyzing replaces the card's whole result, so both).
-REANALYZE_NOTE = ("Clips are deleted after every Analyze, also one that did not finish — to analyze "
+REANALYZE_NOTE = ("Clips are deleted after every Analyze, also one that did not finish. To analyze "
                   "again, upload **both** clips again from the camera app’s folder.")
 # The Analyze button's answer when a slot still names a clip that is gone (usually a click before
 # the slots were emptied after the previous Analyze): nothing is analyzed, saved or deleted.
@@ -115,10 +115,18 @@ CLIPS_GONE_MD = ("**Nothing was analyzed:** this card’s clips are no longer on
 # Gradio's label badge would cover the chart's own first title.
 CHART_LABEL = "Before → after chart"
 
+# Gradio's own upload-box text is Title Case ("Drop Video Here", "Click to Upload"); the rest of
+# the page is sentence case. launch(i18n=...) overrides those built-in strings (English only: the
+# lab's laptops run in English; another browser language keeps Gradio's own translation).
+UPLOAD_TEXT_EN = {
+    "upload_text.drop_video": "Drop a video here",
+    "upload_text.click_to_upload": "Click to upload",
+}
+
 HOW_IT_WORKS_TITLE = "How this works"
 HOW_IT_WORKS_MD = """
 **Recordings.** At each time point the participant makes two short recordings in the laptop’s
-built-in camera app, set up the same way before and after the massage. Upload them here — this
+built-in camera app, set up the same way before and after the massage. Upload them here; this
 page does not record.
 
 **What each clip is used for.** Each channel reads only its own clip. If a clip is missing, that
@@ -129,7 +137,7 @@ channel shows as n/a; it is never read from the other clip.
   (AU) an uncalibrated occurrence score from 0 to 1 (higher = more evidence the AU is present),
   averaged over the clip. The face marker is a brow/forehead composite (AU01, AU04, AU09); at rest
   it mostly reflects AU01, the inner-brow raise. Talking moves the face, so the face is read only
-  from this clip. MediaPipe also measures brow geometry on the same frames — shown in the report
+  from this clip. MediaPipe also measures brow geometry on the same frames, shown in the report
   details as exploratory and never counted.
 - **Picture description (~2 min: six pictures, ~20 s each) → voice.** The participant describes
   the same six pictures aloud, in the same order, before and after.
@@ -150,7 +158,7 @@ recordings as the IRB plan requires.
 
 **Timing.** Each Analyze takes about 10–30 seconds.
 
-**Reading the results.** These are exploratory markers — measurable signals, not emotions — in a
+**Reading the results.** These are exploratory markers (measurable signals, not emotions) in a
 research readout, not a clinical instrument.
 """
 
@@ -168,7 +176,7 @@ _VOICE_STATUS_WORDS = {
     "no clip": "voice: no description clip",
     "no audio": "voice: no audio in the description clip",
     "backend error": "voice: voice engine error",
-    "no voiced speech": "voice: no speech heard in the description clip — check the microphone",
+    "no voiced speech": "voice: no speech heard in the description clip (check the microphone)",
 }
 
 
@@ -276,18 +284,18 @@ def card_status_html(state: Mapping | None, label: str, stale: bool = False) -> 
         return _status_div("idle", "Not analyzed yet")
     if entry.get("saved") is False:
         # do_analyze deleted the clips all the same, so "analyze again" means uploading them again
-        return _status_div("error", "Analyzed, but NOT saved to this computer — see the message "
+        return _status_div("error", "Analyzed, but NOT saved to this computer. See the message "
                                     "below, fix it, then upload the clips again and analyze again")
     if stale:
-        return _status_div("stale", "New clip not analyzed yet — the report still uses the earlier result")
+        return _status_div("stale", "New clip not analyzed yet; the report still uses the earlier result")
     reasons = _warnings(entry)
     blocking = _blocking_qc(entry, label)
     if blocking:
-        return _status_div("warn", "Analyzed with warnings — " + "; ".join(reasons + blocking)
-                           + " — " + RERECORD_NOTE)
+        return _status_div("warn", "Analyzed with warnings: " + "; ".join(reasons + blocking)
+                           + ". " + RERECORD_NOTE[:1].upper() + RERECORD_NOTE[1:] + ".")
     loaded = " · loaded from this computer" if entry.get("loaded") else ""
     if reasons:
-        return _status_div("warn", "Analyzed with warnings — " + "; ".join(reasons) + loaded)
+        return _status_div("warn", "Analyzed with warnings: " + "; ".join(reasons) + loaded)
     return _status_div("ok", "Analyzed ✓" + loaded)
 
 
@@ -303,7 +311,7 @@ def status_after_upload(state: Mapping | None, label: str) -> tuple[str, dict]:
     return card_status_html(state, label, stale=True), {"seen": _entry_time(state, label)}
 
 
-CLIPS_DELETED_STATUS = "Not analyzed — the clips were deleted; upload them again"
+CLIPS_DELETED_STATUS = "Not analyzed: the clips were deleted, so upload them again"
 
 
 def status_after_analyze(state: Mapping | None, label: str, pending: Mapping | None,
@@ -318,7 +326,7 @@ def status_after_analyze(state: Mapping | None, label: str, pending: Mapping | N
         upload, because the slots are emptied meanwhile) → "Not analyzed — the clips were deleted;
         upload them again" (+ that the report still uses the earlier result, when there is one);
       • otherwise (refused: the clips are still in their slots) → the "new clip not analyzed
-        yet" note, or "Not analyzed — see the message below" when there is no earlier result.
+        yet" note, or "Not analyzed. See the message below" when there is no earlier result.
     Otherwise the entry was replaced: the normal status, marker cleared."""
     entry = (state or {}).get(label)
     if isinstance(pending, Mapping) and _entry_time(state, label) == pending.get("seen"):
@@ -331,7 +339,7 @@ def status_after_analyze(state: Mapping | None, label: str, pending: Mapping | N
             return _status_div("warn", CLIPS_DELETED_STATUS), keep
         if isinstance(entry, Mapping):
             return card_status_html(state, label, stale=True), keep
-        return _status_div("warn", "Not analyzed — see the message below"), keep
+        return _status_div("warn", "Not analyzed. See the message below"), keep
     return card_status_html(state, label), None
 
 

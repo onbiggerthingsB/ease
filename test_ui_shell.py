@@ -190,7 +190,7 @@ def _status_checks(checks):
     checks.append(("Analyze that replaced the entry → Analyzed ✓, pending cleared",
                    "Analyzed ✓" in html_b and cleared is None))
     html_c, keep2 = UI.status_after_analyze({}, "post", UI.status_after_upload({}, "post")[1])
-    checks.append(("refused Analyze with no earlier result → 'Not analyzed — see the message below'",
+    checks.append(("refused Analyze with no earlier result → 'Not analyzed. See the message below'",
                    "Not analyzed" in html_c and "✓" not in html_c and keep2 == {"seen": None}))
     html_d, _ = UI.status_after_analyze(dict(new, baseline=dict(new["baseline"], saved=False)),
                                          "baseline", keep)
@@ -200,7 +200,7 @@ def _status_checks(checks):
     # failed partway and deleted them all the same) → "the clips were deleted; upload them again"
     on_disk = app.__file__                                   # exists; never handed to do_analyze
     gone = str(Path(app.__file__).with_name("no-such-clip-ease-test.mp4"))
-    deleted_line = "Not analyzed — the clips were deleted; upload them again"
+    deleted_line = "Not analyzed: the clips were deleted, so upload them again"
     html_e, keep_e = UI.status_after_analyze(old, "baseline", pending, (gone, gone))
     checks.append(("failed Analyze, clips gone → 'the clips were deleted; upload them again' (+ the earlier "
                    "result), not ✓, marker kept and marked deleted",

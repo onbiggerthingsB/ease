@@ -110,7 +110,7 @@ HEADLINE_STYLE = {   # verdict → (marker, face colour)
 # ("heuristic", the kHz values). The report text carries the full reasons.
 HEADLINE_NOTE = {
     "at_floor": "near zero before and after (heuristic floor)",
-    "not_evaluable": "quality checks failed — see the report text",
+    "not_evaluable": "quality checks failed (see the report text)",
     "missing": "no data at one or both timepoints",
 }
 DESCRIPTOR_STATUS = {True: "Beyond noise", False: "Within noise"}

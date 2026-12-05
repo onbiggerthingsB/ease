@@ -233,7 +233,7 @@ def main() -> int:
     floor_p = _entry(_face(au04=0.0, au09=0.004), _voice())
     floor = app.qc_notes(floor_b, floor_p)
     checks.append(("AU04+AU09 < 0.005 at pre AND post → brow-floor note",
-                   _texts(floor) == ["brow AUs at floor — composite reflects AU01 only"]))
+                   _texts(floor) == ["brow AUs at floor, so the composite reflects AU01 only"]))
     checks.append(("brow floor at one timepoint only → no note",
                    app.qc_notes(floor_b, _entry(_face(au04=0.01, au09=0.0), _voice())) == []))
 
@@ -243,7 +243,7 @@ def main() -> int:
 
     jump = app.qc_notes(_entry(_face(), _voice(f0=30.0)), _entry(_face(), _voice(f0=26.5)))
     checks.append(("|ΔF0| 3.5 st → implausible pitch-change note",
-                   _codes(jump) == ["voice_f0_jump"] and "check recording" in _texts(jump)[0]))
+                   _codes(jump) == ["voice_f0_jump"] and "check the recording" in _texts(jump)[0]))
     checks.append(("|ΔF0| exactly 3 st → no note",
                    app.qc_notes(_entry(_face(), _voice(f0=30.0)), _entry(_face(), _voice(f0=27.0))) == []))
 
@@ -275,7 +275,7 @@ def main() -> int:
     banner = md[:md.index("**Face:**")]
     v1 = md[md.index(app.V1_TITLE):]
     checks.append(("brow-floor note shown in the quality banner, before any result",
-                   "Quality check — read this first" in banner and "AU04 and AU09 are at their floor" in banner))
+                   "Quality check: read this first" in banner and "AU04 and AU09 are at their floor" in banner))
     checks.append(("note listed with the v1 comparison table", "brow AUs at floor" in v1 and "v1 QC notes" in v1))
     rows = {line.split("|")[1].strip(): line for line in v1.splitlines() if line.startswith("| ")}
     checks.append(("⚠ on the v1 face row, not on the voice rows",

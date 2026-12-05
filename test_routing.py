@@ -119,7 +119,7 @@ def main() -> int:
         ("no voiced speech → voice_status 'no voiced speech' (not 'ok')",
          e5.get("voice_status") == "no voiced speech"),
         ("  … the card says it will not be scored and why, right after capture",
-         "will not be scored" in msg5 and "no voiced speech found before — check the microphone" in msg5),
+         "will not be scored" in msg5 and "no voiced speech found before (check the microphone)" in msg5),
     ]
 
     # ── OASIS image loader: sorted order, non-images excluded, empty handled ──
