@@ -32,8 +32,10 @@ NAN = float("nan")
 
 def _tp(tension=0.30, f0=30.0, n_frames=20, det_rate=None, sr=None, dur=60.0,
         face=True, voice=True, face_status="ok", voice_status="ok", speech=False,
-        au=(0.30, 0.30, 0.30), f0v=0.30, loud=0.80, shim=1.20, hnr=10.0, jit=0.02):
-    """One stored timepoint dict as app.py keeps it (new-format fields only when given)."""
+        au=(0.30, 0.30, 0.30), f0v=0.30, loud=0.80, shim=1.20, hnr=10.0, jit=0.02,
+        fdur=None, edge=None):
+    """One stored timepoint dict as app.py keeps it (new-format fields only when given).
+    fdur = the SILENT clip's length (face duration_s); edge = face_box_edge_frac."""
     f = None
     if face:
         f = {"AU01": au[0], "AU04": au[1], "AU06": 0.1, "AU09": au[2], "AU12": 0.1,
@@ -43,6 +45,10 @@ def _tp(tension=0.30, f0=30.0, n_frames=20, det_rate=None, sr=None, dur=60.0,
             f["n_frames"] = n_frames
         if det_rate is not None:
             f["det_rate"] = det_rate
+        if fdur is not None:
+            f["duration_s"] = fdur
+        if edge is not None:
+            f["face_box_edge_frac"] = edge
     v = None
     if voice:
         v = {"F0_mean_semitone": f0, "F0_variability": f0v, "loudness_mean": loud,
@@ -195,6 +201,61 @@ def main() -> int:
     checks.append(("speech in silent clip → face warns",
                    any(q["channel"] == "face" and q["severity"] == "warns" and "speech" in q["message"].lower()
                        for q in r["qc"])))
+
+    def _fq(res, sev):
+        return [q["message"] for q in res["qc"] if q["channel"] == "face" and q["severity"] == sev]
+
+    # ── FACE: the silent clip's length (face duration_s) — runs without it skip these checks ──
+    r = score_v2(_tp(tension=0.30, fdur=12.0), _tp(tension=0.10, fdur=20.0))
+    checks.append(("silent clip 12 s before → face not_evaluable, plain reason",
+                   _v(r, "face") == "not_evaluable"
+                   and "silent clip too short before (12 s, need at least 15 s)" in r["channels"]["face"]["reasons"]))
+    r = score_v2(_tp(tension=0.30, fdur=20.0), _tp(tension=0.10, fdur=2.0))
+    checks.append(("a 2 s silent clip (the stride still analyses ~20 frames) → not_evaluable",
+                   _v(r, "face") == "not_evaluable" and any("after (2 s, need at least 15 s)" in m for m in _fq(r, "blocks"))))
+    r = score_v2(_tp(tension=0.30, fdur=14.96), _tp(tension=0.10, fdur=20.0))
+    checks.append(("silent clip 14.96 s → reason prints 14.96 s, not 15 s",
+                   any("(14.96 s, need at least 15 s)" in m for m in r["channels"]["face"]["reasons"])))
+    r = score_v2(_tp(tension=0.30, fdur=15.0), _tp(tension=0.10, fdur=20.0))
+    checks.append(("silent clip exactly 15 s → scored (toward), a short-clip warning, no block",
+                   _v(r, "face") == "toward" and not _fq(r, "blocks")
+                   and _fq(r, "warns") == ["Silent clip a bit short before (15 s, aim for at least 18 s)"]))
+    r = score_v2(_tp(tension=0.30, fdur=20.0), _tp(tension=0.10, fdur=17.96))
+    checks.append(("silent clip 17.96 s after → warns only, prints 17.96 s, not 18 s",
+                   _v(r, "face") == "toward"
+                   and _fq(r, "warns") == ["Silent clip a bit short after (17.96 s, aim for at least 18 s)"]))
+    r = score_v2(_tp(tension=0.30, fdur=18.0), _tp(tension=0.10, fdur=20.0))
+    checks.append(("silent clips 18 s and 20 s → no face QC at all", r["qc"] == []))
+    r = score_v2(_tp(tension=0.30, fdur=20.0), _tp(tension=0.10, fdur=31.0))
+    checks.append(("silent clips 20 s vs 31 s (ratio 1.55 > 1.5) → warns, still scored",
+                   _v(r, "face") == "toward" and _fq(r, "warns")
+                   == ["Silent clips differ a lot in length before vs after (20 s vs 31 s), so compare with care"]))
+    r = score_v2(_tp(tension=0.30, fdur=20.0), _tp(tension=0.10, fdur=30.0))
+    checks.append(("silent clips 20 s vs 30 s (ratio exactly 1.5) → no warning", r["qc"] == []))
+    r = score_v2(_tp(tension=0.30, fdur=NAN), _tp(tension=0.10, fdur=None))
+    checks.append(("silent-clip length NaN / not recorded (old runs) → checks skipped, still scored",
+                   r["qc"] == [] and _v(r, "face") == "toward"))
+
+    # ── FACE: the face box at the picture's edge (face_box_edge_frac) ──
+    r = score_v2(_tp(tension=0.30, edge=0.10), _tp(tension=0.10, edge=0.0))
+    checks.append(("face at the edge in 10% of frames before → warns, still scored",
+                   _v(r, "face") == "toward" and not _fq(r, "blocks") and len(_fq(r, "warns")) == 1
+                   and _fq(r, "warns")[0].startswith("Face partly outside the picture in 10% of frames before")))
+    r = score_v2(_tp(tension=0.30, edge=0.0), _tp(tension=0.10, edge=0.40))
+    checks.append(("face at the edge in 40% of frames after → not_evaluable; re-record with the whole face in view",
+                   _v(r, "face") == "not_evaluable"
+                   and any(m.startswith("face partly outside the picture in 40% of frames after")
+                           and "whole face in view" in m for m in r["channels"]["face"]["reasons"])))
+    r = score_v2(_tp(tension=0.30, edge=0.25), _tp(tension=0.10))
+    checks.append(("face at the edge in exactly 25% → warns, not blocked",
+                   _v(r, "face") == "toward" and len(_fq(r, "warns")) == 1 and not _fq(r, "blocks")))
+    r = score_v2(_tp(tension=0.30, edge=0.2501), _tp(tension=0.10))
+    checks.append(("face at the edge in 25.01% → blocked, prints 25.01%, not 25%",
+                   _v(r, "face") == "not_evaluable" and any("in 25.01% of frames" in m for m in _fq(r, "blocks"))))
+    r = score_v2(_tp(tension=0.30, edge=0.004), _tp(tension=0.10))
+    checks.append(("a tiny edge fraction never prints as 0%", any("in 0.4% of frames" in m for m in _fq(r, "warns"))))
+    r = score_v2(_tp(tension=0.30, edge=0.0), _tp(tension=0.10, edge=None))
+    checks.append(("face never at the edge / not recorded (old runs) → no QC", r["qc"] == []))
 
     # ── VOICE: every verdict state ──
     r = score_v2(_tp(f0=30.0), _tp(f0=28.8))
@@ -542,6 +603,14 @@ def main() -> int:
                    and scoring.timepoint_qc({"face": {"_backend_error": "x"}, "voice_stress": {"error": "y"}},
                                             "before") == []
                    and scoring.timepoint_qc(None, "before") == [] and bad == snap))
+    short_cut = _tp(fdur=8.0, edge=0.5)
+    tq = scoring.timepoint_qc(short_cut, "after")
+    checks.append(("timepoint_qc: 8 s silent clip + face at the edge in 50% → both blocks on the card, as score_v2",
+                   [q["message"].split(" (")[0] for q in tq]
+                   == ["Silent clip too short after", "Face partly outside the picture in 50% of frames after"]
+                   and all(q in score_v2(_tp(), short_cut)["qc"] for q in tq)))
+    checks.append(("timepoint_qc: face warnings only (16 s clip, edge in 10%) → [] (warnings wait for the report)",
+                   scoring.timepoint_qc(_tp(fdur=16.0, edge=0.1), "before") == []))
 
     # ── DRIFT GUARD: scoring.py's bands / QC thresholds == app.py's constants ──
     consts, v1_bands = _app_constants()

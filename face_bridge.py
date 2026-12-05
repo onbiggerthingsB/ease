@@ -40,12 +40,34 @@ same sampled frames; nothing below feeds duchenne / tension_au / face_score / n_
     face_px_mean              mean RetinaFace bbox height in pixels (framing QC)
     clip_fps, clip_frame_count_reported, video_backend
                               what OpenCV reports for the container (.webm counts are garbage)
+    duration_s                the clip's length in seconds from EVERY decoded frame's own
+                              timestamp (_frame_time_s): first → last frame plus one median frame
+                              interval, rounded to ms. Never the container's frame count, so it
+                              holds for variable-frame-rate browser .webm; None if unknown.
+    frame_w, frame_h          the picture's size in pixels (first decoded frame)
+    n_detected                sampled frames in which RetinaFace found a face (get_face returned
+                              one); n_frames ≤ n_detected, because a box past the left or top
+                              edge gives an EMPTY crop (get_face slices img[y1:y2, x1:x2] with no
+                              clipping) that the model cannot read — that frame is skipped as
+                              before, but it is counted here
+    face_box_off_frame_frac   of the n_detected frames, the fraction whose cropped box lies partly
+                              past an edge of the picture (x1 < 0, y1 < 0, x2 > W or y2 > H): the
+                              crop was empty, wrapped or cut
+    face_box_edge_frac        … whose box reaches or crosses any edge — comes within EDGE_MARGIN
+                              (5 %) of the box's own width / height of it. RetinaFace pulls its
+                              box in to the visible part of a face cut by the picture's edge, so
+                              such a box mostly stops a few pixels short of the edge (sample
+                              face pushed 18–78 px out of the top: box top 1–9 px from it)
+    face_box_top_frac         … whose box reaches or crosses the TOP edge: a forehead cut off
+                              there inflates AU01 while det_rate stays 1.0
     frames                    one record per USED frame, numbers only, rounded to 5 dp:
                               {i, t_s, AU01, AU02, AU04, AU06, AU09, AU12, AU25, AU26,
-                               det_conf, bbox_h, gaze_yaw, gaze_pitch}
+                               det_conf, bbox_h, gaze_yaw, gaze_pitch, bbox}
                               i = 0-based decoded-frame index; t_s = container timestamp
-                              (CAP_PROP_POS_MSEC, else i / clip_fps). A sampled i missing from
-                              the list = a frame with no usable face.
+                              (CAP_PROP_POS_MSEC, else i / clip_fps); bbox = [x1, y1, x2, y2],
+                              the whole-pixel box get_face cropped (dets[0][:4].astype(int)). A
+                              sampled i missing from the list = a frame with no usable face.
+None of these keys changes which frames are sampled, detected, cropped or scored.
 
 FRAME FILES. get_face() is path-based: each sampled frame is written to a temp JPEG
 (cv2.imwrite) that OpenFace reads back (cv2.imread). On Windows OpenCV's own file I/O takes
@@ -95,6 +117,7 @@ AU_IDX_EXTRA = {"AU02": 1, "AU25": 6, "AU26": 7}
 AU_ALL = dict(sorted({**AU_IDX, **AU_IDX_EXTRA}.items(), key=lambda kv: kv[1]))
 SPREAD_KEYS = ("AU01", "AU04", "AU09", "tension_au")  # → <k>_median / <k>_sd / <k>_p90
 AU04_FLOOR = 1e-3  # AU04 below this counts as "at the floor" for au04_zero_frac
+EDGE_MARGIN = 0.05  # a box side this close to the picture's edge (× the box's own size) reaches it
 
 _FD = None  # FaceDetector (lazy, loaded once)
 _MT = None  # MultitaskPredictor
@@ -223,6 +246,43 @@ def _det_info(dets):
         return None, None
 
 
+def _box(dets):
+    """[x1, y1, x2, y2] in whole pixels: the box get_face cropped, cast exactly as it casts it
+    (dets[0][:4].astype(int)) before slicing img[y1:y2, x1:x2]. None if unreadable."""
+    try:
+        d = dets[0][:4]
+        if not all(_num(v) is not None for v in d):
+            return None
+        return [int(v) for v in d.astype(int)]
+    except Exception:
+        return None
+
+
+def _edge_flags(box, w, h) -> tuple:
+    """(past an edge, reaches an edge, reaches the top) for a face box in a w×h picture. Past =
+    partly outside it (x1 < 0, y1 < 0, x2 > w, y2 > h). Reaches = a side within EDGE_MARGIN of
+    the box's own width / height from the edge, or beyond it (see the module docstring)."""
+    x1, y1, x2, y2 = box
+    mx, my = EDGE_MARGIN * abs(x2 - x1), EDGE_MARGIN * abs(y2 - y1)
+    top = y1 < my
+    past = x1 < 0 or y1 < 0 or x2 > w or y2 > h
+    return past, (top or x1 < mx or x2 > w - mx or y2 > h - my), top
+
+
+def _duration_s(times):
+    """Clip length (s) from the decoded frames' timestamps: first → last frame, plus one median
+    frame interval for the last frame's own time on screen; rounded to ms. Frames without a
+    timestamp (None) are left out. None when fewer than two have one, or the clock never advances."""
+    ts = [t for t in times if t is not None]
+    if len(ts) < 2:
+        return None
+    steps = [b - a for a, b in zip(ts, ts[1:]) if b > a]
+    span = ts[-1] - ts[0]
+    if not steps or not span > 0:
+        return None
+    return round(span + float(np.median(steps)), 3)
+
+
 def _gaze_info(gaze):
     """(yaw, pitch) from the MTL gaze head (openface demo.py: out[0][0] = yaw, out[0][1] = pitch)."""
     try:
@@ -262,6 +322,10 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
     n_io_failed = 0  # sampled frames whose file could not be written / read back (a technical miss)
     spread = {k: [] for k in SPREAD_KEYS}  # per-used-frame values → median / sd / p90
     recs = []                               # per-used-frame records, full precision
+    times = []          # every decoded frame's timestamp → duration_s
+    frame_hw = None     # (height, width) of the first decoded frame
+    n_detected = 0      # sampled frames where get_face found a face (its crop may still be unusable)
+    n_past = n_edge = n_top = 0  # … whose box is past / reaches an edge / reaches the top (_edge_flags)
     idx = 0
     with tempfile.TemporaryDirectory() as td:
         tmp = str(Path(td) / "f.jpg")
@@ -269,13 +333,16 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
             ok, frame = cap.read()
             if not ok:
                 break
+            times.append(_frame_time_s(cap, idx, clip["clip_fps"]))  # getters only: decoding untouched
+            if frame_hw is None:
+                frame_hw = frame.shape[:2]
             if idx % stride != 0:
                 idx += 1
                 continue
             fi = idx  # decoded-frame index of this sampled frame
             idx += 1
             n_sampled += 1
-            t_s = _frame_time_s(cap, fi, clip["clip_fps"])
+            t_s = times[-1]  # = _frame_time_s(cap, fi, clip_fps), read just above
             if not _write_frame(tmp, frame):
                 n_io_failed += 1                     # skipped: f.jpg may still hold an older frame
                 continue
@@ -287,6 +354,12 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
                     n_io_failed += 1
             if face is None:
                 continue
+            # additive: where the cropped box sits in the picture — counted, never gates the frame
+            n_detected += 1
+            box = _box(dets)
+            if box is not None:
+                past, edge, top = _edge_flags(box, frame.shape[1], frame.shape[0])
+                n_past, n_edge, n_top = n_past + past, n_edge + edge, n_top + top
             try:
                 with torch.no_grad():
                     _emo, gaze, au = mt.predict(face)
@@ -305,6 +378,7 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
             rec = {"i": fi, "t_s": t_s, **_au_all(au)}
             rec["det_conf"], rec["bbox_h"] = _det_info(dets)
             rec["gaze_yaw"], rec["gaze_pitch"] = _gaze_info(gaze)
+            rec["bbox"] = box
             recs.append(rec)
     cap.release()
 
@@ -342,7 +416,13 @@ def analyze_face_video(video_path, device="cpu") -> dict | None:
     out["gaze_pitch_mean"] = _mean([r["gaze_pitch"] for r in recs])
     out["face_px_mean"] = _mean([r["bbox_h"] for r in recs])
     out.update(clip)
-    out["frames"] = [{k: (v if k == "i" else _r5(v)) for k, v in r.items()} for r in recs]
+    out["duration_s"] = _duration_s(times)
+    out["frame_w"], out["frame_h"] = (int(frame_hw[1]), int(frame_hw[0])) if frame_hw else (None, None)
+    out["n_detected"] = int(n_detected)  # ≥ n_used ≥ 1 here
+    out["face_box_off_frame_frac"] = n_past / n_detected
+    out["face_box_edge_frac"] = n_edge / n_detected
+    out["face_box_top_frac"] = n_top / n_detected
+    out["frames"] = [{k: (v if k in ("i", "bbox") else _r5(v)) for k, v in r.items()} for r in recs]
     return out
 
 

@@ -16,7 +16,8 @@ and the loop is the same "every stride-th decoded frame" loop, so MediaPipe sees
 pixels OpenFace saw. A MediaPipe failure — even a native crash that kills this process — can
 therefore never cost the OpenFace values; app.py records `mp_error` and keeps the fixed mp_*
 key set with None values. The --out JSON holds numbers only (no NaN/Inf, no paths):
-    {"mp": {<SUMMARY_KEYS>, maybe "mp_error"}, "mp_frames": [{"i", <FRAME_RECORD_KEYS>}, ...]}
+    {"mp": {<SUMMARY_KEYS>, maybe "mp_frame_errors", maybe "mp_error"},
+     "mp_frames": [{"i", <FRAME_RECORD_KEYS>}, ...]}
 
 Library use:
     from face_geometry import load_landmarker, frame_metrics, summarize
@@ -100,6 +101,9 @@ SUMMARY (summarize; all keys prefixed mp_, floats rounded to 4 dp, numbers only)
 The key set (SUMMARY_KEYS) never changes: with no face frame the metric keys are None, and if
 the model or library cannot load, EVERY key is None and `mp_error` names the exception type.
 A frame whose metrics are not all finite counts as a no-face frame (NaN/Inf never reach JSON).
+A frame that RAISES counts as a no-face frame too, and BrowCollector adds `mp_frame_errors`
+(how many did; only when > 0) next to the other frames' values — no `mp_error`, unless every
+frame raised (a real failure, named by the first frame's exception type as before).
 
 PER-FRAME RECORDS (BrowCollector.frame_records; app.py merges them by frame index `i` into
 face["frames"], the OpenFace per-frame table): FRAME_RECORD_KEYS, rounded to 5 dp like the
@@ -313,12 +317,16 @@ def _frame_record(i, m) -> dict:
 
 class BrowCollector:
     """Fail-soft per-clip accumulator: never raises, never touches the frame. If the
-    model/library is missing or a frame errors, summary() still returns the fixed key set (with
-    `mp_error`, an exception TYPE name only — no paths/usernames in outputs). summary() may be
-    called before or after close()."""
+    model/library is missing, summary() still returns the fixed key set (with `mp_error`, an
+    exception TYPE name only — no paths/usernames in outputs). A frame that raises counts as an
+    attempted no-face frame and in `mp_frame_errors` (only present when > 0); the other frames'
+    values stand. `mp_error` is reserved for a real failure — no model, or EVERY frame raised (then
+    it names the first frame's exception type, as before). summary() may be called before or
+    after close()."""
 
     def __init__(self, model_path=None):
         self.frames, self.records, self.n_attempted, self.error = [], [], 0, None
+        self.frame_errors, self._frame_error = 0, None  # frames that raised; first exception type
         try:
             self._lm = load_landmarker(model_path)
         except Exception as e:  # noqa: BLE001
@@ -333,7 +341,8 @@ class BrowCollector:
         try:
             m = frame_metrics(self._lm, bgr)
         except Exception as e:  # noqa: BLE001 — a bad frame counts as attempted, no face
-            self.error = self.error or type(e).__name__
+            self.frame_errors += 1
+            self._frame_error = self._frame_error or type(e).__name__
             m = None
         if m is not None:
             self.frames.append(m)
@@ -351,8 +360,10 @@ class BrowCollector:
             out = summarize(self.frames, self.n_attempted)
         except Exception as e:  # noqa: BLE001
             return failure_summary(type(e).__name__)
-        if self.error:
-            out["mp_error"] = self.error
+        if self.frame_errors:
+            out["mp_frame_errors"] = self.frame_errors
+            if self.frame_errors >= self.n_attempted:  # not one frame could be read: a failure
+                out["mp_error"] = self._frame_error
         return out
 
     def close(self) -> None:

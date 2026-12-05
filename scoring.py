@@ -228,8 +228,21 @@ def _missing_reasons(channel, tps, blocks, pre, post):
 
 # ───────────────────────────── per-channel QC ─────────────────────────────
 
+# face: the SILENT clip's length (face duration_s) and the face box at the picture's edge
+# (face_box_edge_frac, see face_bridge.py); runs saved before these keys skip the checks
+FACE_MIN_SILENT_S = 15.0    # silent clip shorter than this = not evaluable (protocol default ~20 s)
+FACE_SHORT_SILENT_S = 18.0  # … shorter than this = warning only
+FACE_SILENT_RATIO = 1.5     # PRE/POST silent-clip length ratio above this = warning only
+FACE_EDGE_MAX_FRAC = 0.25   # face box at the picture's edge in more of the face frames = not
+#                             evaluable; in any of them = warning only
+
+
 def _face_qc(blocks, tps):
-    """(blocking reasons, warnings) for the face channel."""
+    """(blocking reasons, warnings) for the face channel. Blocks: too few face frames, a face in
+    too few sampled frames, a silent clip under FACE_MIN_SILENT_S, the face at the picture's edge
+    in more than FACE_EDGE_MAX_FRAC of its frames. Warns: frame counts or silent-clip lengths that
+    differ a lot PRE vs POST, a silent clip under FACE_SHORT_SILENT_S, the face at the edge in any
+    frame, speech in the silent clip. Each check skips a timepoint whose field is missing."""
     blocks_out, warns = [], []
     frames = _pair(blocks, "n_frames")
     for (when, _), n in zip(_WHEN, frames):
@@ -245,6 +258,27 @@ def _face_qc(blocks, tps):
         if lo > 0 and hi / lo > FACE_FRAMES_RATIO:
             warns.append(f"face frame counts differ a lot before vs after "
                          f"({frames[0]:.0f} vs {frames[1]:.0f}), so compare with care")
+    dur = _pair(blocks, "duration_s")
+    for (when, _), d in zip(_WHEN, dur):
+        if d is not None and d < FACE_MIN_SILENT_S:
+            blocks_out.append(f"silent clip too short {when} "
+                              f"({_secs(d, FACE_MIN_SILENT_S)}, need at least {FACE_MIN_SILENT_S:g} s)")
+        elif d is not None and d < FACE_SHORT_SILENT_S:
+            warns.append(f"silent clip a bit short {when} "
+                         f"({_secs(d, FACE_SHORT_SILENT_S)}, aim for at least {FACE_SHORT_SILENT_S:g} s)")
+    if dur[0] is not None and dur[1] is not None:
+        lo, hi = min(dur), max(dur)
+        if lo > 0 and hi / lo > FACE_SILENT_RATIO:
+            warns.append(f"silent clips differ a lot in length before vs after "
+                         f"({_secs(dur[0])} vs {_secs(dur[1])}), so compare with care")
+    for (when, _), f in zip(_WHEN, _pair(blocks, "face_box_edge_frac")):
+        if f is not None and f > FACE_EDGE_MAX_FRAC:
+            blocks_out.append(f"face partly outside the picture in {_past(f, FACE_EDGE_MAX_FRAC, 0, '%')} of "
+                              f"frames {when} (allowed up to {FACE_EDGE_MAX_FRAC:.0%}); re-record with the "
+                              f"whole face in view")
+        elif f is not None and f > 0:
+            warns.append(f"face partly outside the picture in {_past(f, 0.0, 0, '%')} of frames {when}, "
+                         f"and a face cut off at the edge can distort brow/forehead readings")
     for (when, i) in _WHEN:
         tp = tps[i]
         if isinstance(tp, dict) and tp.get("silent_speech_flag") is True:
@@ -418,14 +452,17 @@ def timepoint_qc(entry, when: str = "before") -> list:
     [{"channel", "severity": "blocks", "message"}] — exactly score_v2's own messages for that
     timepoint (same functions, same thresholds), with `when` ("before" / "after") in them:
       face   fewer than FACE_MIN_FRAMES frames analysed; a face in under FACE_MIN_DET_RATE of the
-             sampled frames
+             sampled frames; a silent clip shorter than FACE_MIN_SILENT_S; the face partly outside
+             the picture in more than FACE_EDGE_MAX_FRAC of its frames (each only when the
+             capture recorded the field: duration_s / face_box_edge_frac are newer)
       voice  under VOICE_MIN_VOICED_S of voiced speech ("no voiced speech found … — check the
              microphone": a muted mic shows right after capture, while the participant can
              re-record); a description clip shorter than MIN_VOICE_S
     A capture that fails one is not scored, whatever the other timepoint looks like. The pairwise
     checks (recording settings, pitch jump, length / frame-count ratios) need both timepoints and
-    stay with score_v2, and so do warnings (e.g. under VOICE_WARN_VOICED_S of voiced speech): only
-    blocks are returned. [] for a missing / errored channel (that has its own status)."""
+    stay with score_v2, and so do warnings (e.g. under VOICE_WARN_VOICED_S of voiced speech, or a
+    face near the picture's edge in a few frames): only blocks are returned. [] for a missing /
+    errored channel (that has its own status)."""
     i = 0 if when == "before" else 1
     tps = (entry, None) if i == 0 else (None, entry)
     out = []

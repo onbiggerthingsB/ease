@@ -9,6 +9,8 @@ on exactly the frames the bridge sampled. This checks the wiring in app.py end t
   • failure isolation with stand-in scripts: a NATIVE crash (os.abort), a hang (timeout),
     garbage output, NaN in the payload and a missing .venv-face each leave the OpenFace values
     untouched and give the fixed key set with None values + a short mp_error — never a raise;
+    a pass where some frames could not be read keeps its values and passes the count
+    (mp_frame_errors) through, with no mp_error;
   • no temp file or dir is left behind in _webapp_tmp.
 
 Run:  .venv/bin/python test_mp_integration.py     (exit 0 = PASS, 1 = FAIL)
@@ -32,6 +34,11 @@ SCRIPTS = {
     "nan": ("import json, sys\nout = sys.argv[sys.argv.index('--out') + 1]\n"
             "json.dump({'mp': {'mp_brow_down': float('nan'), 'mp_n_frames': 3, 'mp_head_yaw': float('inf')},\n"
             "           'mp_frames': [{'i': 0, 'mp_brow_down': float('nan')}]}, open(out, 'w'))\n"),
+    # a pass where 2 of 20 frames raised: values stand, the count rides along, no mp_error
+    "partial": ("import json, sys\nout = sys.argv[sys.argv.index('--out') + 1]\n"
+                "json.dump({'mp': {'mp_brow_down': 0.1, 'mp_n_frames': 18, 'mp_n_sampled': 20,\n"
+                "                  'mp_frame_errors': 2},\n"
+                "           'mp_frames': [{'i': 0, 'mp_brow_down': 0.1}]}, open(out, 'w'))\n"),
 }
 
 
@@ -114,6 +121,12 @@ def main() -> int:
                     checks.append(("nan: NaN/Inf in the payload → None, finite values kept",
                                    kept and got["mp_brow_down"] is None and got["mp_head_yaw"] is None
                                    and got["mp_n_frames"] == 3 and got["frames"][0].get("mp_brow_down") is None))
+                    continue
+                if name == "partial":
+                    checks.append(("partial: 2 frames MediaPipe could not read → mp_frame_errors 2 passed through, "
+                                   "no mp_error, the values kept",
+                                   kept and got.get("mp_frame_errors") == 2 and "mp_error" not in got
+                                   and got["mp_brow_down"] == 0.1 and got["mp_n_frames"] == 18))
                     continue
                 want_err = {"crash": "exit", "hang": "TimeoutExpired", "garbage": "JSONDecodeError"}[name]
                 checks.append((f"{name}: OpenFace values untouched; fixed mp_* keys all None; "
